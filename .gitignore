@@ -1,0 +1,13 @@
+# Synthetic CSVs written by synthetic_data_generation_scripts/build_synthetic_inputs.py.
+# They total about 874 MB and exceed GitHub's file-size limits; regenerate them locally.
+synthetic_csv/
+
+# Python bytecode caches created when the scripts are run.
+__pycache__/
+*.py[cod]
+
+# Temporary files written while a CSV is being replaced atomically.
+*.tmp
+
+# Virtual environment created by the README's installation steps.
+.venv/
