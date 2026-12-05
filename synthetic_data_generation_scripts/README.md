@@ -82,7 +82,7 @@ The authors have no part in this repository. This README is **not** the project-
 
 | Item | Status |
 | --- | --- |
-| Generator and validator code | In this folder (six scripts, 186,214 bytes in all) |
+| Generator and validator code | In this folder (six scripts, 188,393 bytes in all) |
 | Code conventions | PEP 8; PEP 484 type hints on every function and method, including the nested ones; NumPy-style docstrings; a comment above every statement. Checked with `pycodestyle`, `pydocstyle --convention=numpy` and `mypy` (no issues) |
 | Package versions | Pinned in this folder's [`requirements.txt`](requirements.txt) (Python 3.13.18) |
 | Generated CSVs, manifest, validation report | **Not committed**; regenerate them locally (about 874 MB) |
@@ -691,11 +691,11 @@ The `NaN` token matches the study's Task 3 reader for the transaction file (`kee
 | `environment` | Python, NumPy and pandas versions, and the platform |
 | `files` | For each file: rows, columns, bytes, the **SHA-256 of the file**, the **SHA-256 of the in-memory frame** (column names, dtypes and `pandas.util.hash_pandas_object` row hashes, so it does not depend on CSV formatting), encoding and null convention |
 | `reader_settings` | The `read_csv` settings for each file |
-| `spec_resolutions` | The nine specification resolutions listed [below](#known-departures-and-specification-conflicts) |
+| `spec_resolutions` | The thirteen specification resolutions and departures in `SPEC_RESOLUTIONS`: departures 1–9 and 11–14 [below](#known-departures-and-specification-conflicts) |
 | `timings` | Seconds spent generating and writing each file |
 | `validation`, `learnability` | Added by the validator (see below) |
 
-The last recorded build also carries an `amendments` entry, added by hand on 2026-12-05 when departures 11 to 14 below were documented. No script writes that key, and no data was regenerated for it.
+The last recorded build also carries an `amendments` entry, added by hand on 2026-12-05 when departures 11 to 14 below were documented. No script writes that key, and no data was regenerated for it. The same four departures were then added to `SPEC_RESOLUTIONS` in `build_synthetic_inputs.py`, so every new build writes them under `spec_resolutions`. These entries change only the manifest; the CSVs and their hashes are unaffected.
 
 ## Validation
 
@@ -761,10 +761,10 @@ The last recorded build and validation ran on 2026-12-04 (build at 20:41 CAT) on
 
 The list has four parts:
 
-- items 1 to 9 are the nine `spec_resolutions` that the build writes into the manifest, reworded;
-- item 10 was documented with the 2026-12-04 build;
-- items 11 to 14 were added on 2026-12-05 as documentation only, recorded in the manifest's hand-added `amendments` entry (no data was regenerated);
-- items 15 to 20 were found when the code was re-read for this README and are not yet recorded in the manifest.
+- items 1 to 9 are the original nine `spec_resolutions` that the build writes into the manifest, reworded;
+- item 10 was documented with the 2026-12-04 build and is not in `spec_resolutions`;
+- items 11 to 14 were documented on 2026-12-05, first in the recorded manifest's hand-added `amendments` entry and then as four more entries of `SPEC_RESOLUTIONS`, which every new build writes (no data changed);
+- items 15 to 20 were found when the code was re-read for this README. Item 15 is also stated in the "Minor generator limitations" resolution; items 16 to 20 are not recorded in the manifest.
 
 None of them affects the structural checks.
 
@@ -780,9 +780,12 @@ None of them affects the structural checks.
 8. **`id_07` and `id_08` are float64**, completing the 23/17/1 dtype partition.
 9. **`id_35`–`id_38` have no nulls** and the levels {T, F}.
 
-**Documented departures (not in `spec_resolutions`).**
+**Documented with the 2026-12-04 build (not in `spec_resolutions`).**
 
 10. **Two IEEE scores sit slightly above target** (XGBoost AP +0.012, LightGBM ROC-AUC +0.006). Tuning stopped there on purpose.
+
+**Added to `spec_resolutions` on 2026-12-05 (no data changed).**
+
 11. **Home Credit label weights are not in Figure 9 order.** The label's drivers include the 20 Figure 9 features, but their weights are not ranked like Figure 9. (The module docstring used to claim the same order of importance; it now states this departure.) Goods price and credit (±2.20) dominate, and `annuity_ratio` has weight 0, so `AMT_ANNUITY` enters only through a squared ratio term. The realised SHAP order starts with `EXT_SOURCE_2`, not `EXT_SOURCE_3`; it is recorded in the manifest under `learnability`.
 12. **`M4` is written as T/F.** In the Kaggle file `M4` takes the levels M0, M1 and M2. The validator allows those levels, but the generator never writes them.
 13. **M-block missingness leans onto W rows.** The shares are exact, but the mask score is $-1\cdot\mathrm{nonW}+N(0,1)$, so W rows go missing first. This may be the reverse of the source pattern; it was not calibrated against it.
@@ -792,7 +795,7 @@ None of them affects the structural checks.
     - Coverage repair rewrites a few rows, which slightly breaks per-user consistency.
     - Only the final signal scales (0.50 and 1.45) are recorded, not the search that chose them.
 
-**Found on re-reading the code for this README (not yet in the manifest).**
+**Found on re-reading the code for this README (15 is also in `spec_resolutions`; 16–20 are not in the manifest).**
 
 15. **Byte-identical rebuilds are guaranteed only on the same library versions** (see [Reproducibility](#reproducibility)).
 16. **Ring device fingerprints can contradict `DeviceType`.** Ring members' identity rows get an Android device, OS and browser, but `DeviceType` still follows the user's device family. In the re-run, 807 identity rows had the ring browser `chrome generic for android` with `DeviceType` = desktop.
@@ -809,10 +812,10 @@ synthetic_data_generation_scripts/
 ├── data.txt                          # one-byte placeholder created with the folder; not used
 ├── requirements.txt                  # pinned packages of the verified environment (Python 3.13.18)
 ├── tfd_synthetic_common.py           # seeded streams, exact-count helpers, label model, atomic CSV writer   (19,191 bytes)
-├── tfd_synthetic_home_credit.py      # application_train.csv generator                                     (47,778 bytes)
+├── tfd_synthetic_home_credit.py      # application_train.csv generator                                     (47,932 bytes)
 ├── tfd_synthetic_ieee.py             # train_transaction.csv and train_identity.csv generator               (65,022 bytes)
 ├── tfd_synthetic_learnability.py     # calibration aid: LR / XGBoost / LightGBM baselines, width p, TreeSHAP (14,544 bytes)
-├── build_synthetic_inputs.py         # generates, writes and hashes the files; writes the manifest           (11,686 bytes)
+├── build_synthetic_inputs.py         # generates, writes and hashes the files; writes the manifest           (13,711 bytes)
 └── validate_synthetic_inputs.py      # re-reads the files as the study does and checks them                  (27,993 bytes)
 ```
 
