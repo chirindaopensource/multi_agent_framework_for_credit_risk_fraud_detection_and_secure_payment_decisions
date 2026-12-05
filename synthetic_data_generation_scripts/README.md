@@ -48,8 +48,9 @@ The authors have no part in this repository. This README is **not** the project-
 
 > **What is in this folder, and what is not.**
 >
-> - **In the folder:** the six Python scripts that generate and validate the fixtures, this README, and `data.txt`, a one-byte placeholder (a single newline) that was created with the folder on GitHub and plays no part in generation.
+> - **In the folder:** the six Python scripts that generate and validate the fixtures, `requirements.txt` with the pinned package versions, this README, and `data.txt`, a one-byte placeholder (a single newline) that was created with the folder on GitHub and plays no part in generation.
 > - **Not in the folder:** the generated data. The `synthetic_csv/` sub-folder, the three CSV files, `SYNTHETIC_MANIFEST.json` and `validation_report.json` are **not** in the repository. They are too large for GitHub: a rebuild on 2026-12-05 wrote `application_train.csv` at 159,950,172 bytes (about 160 MB), `train_transaction.csv` at 690,166,626 bytes (about 690 MB) and `train_identity.csv` at 23,531,286 bytes (about 23.5 MB), about 874 MB in all. Two of the three files are far above GitHub's 25 MB browser-upload limit, and both also exceed the 100 MB limit that GitHub enforces on any single file pushed with git.
+> - **Kept out of git:** the repository's root `.gitignore` ignores every `synthetic_csv/` folder (including the default output folder of the build), `__pycache__/`, the `*.tmp` files written during an atomic replace and the `.venv/` of the [Installation](#installation) steps, so a build inside the clone cannot be committed by accident. The [Usage Example](#usage-example) writes outside the clone altogether.
 > - **How to get the data:** regenerate it. The build is deterministic and takes a few minutes on a desktop; see [Usage](#usage).
 
 ## Table of Contents
@@ -81,7 +82,9 @@ The authors have no part in this repository. This README is **not** the project-
 
 | Item | Status |
 | --- | --- |
-| Generator and validator code | In this folder (six scripts, 124,394 bytes in all) |
+| Generator and validator code | In this folder (six scripts, 186,214 bytes in all) |
+| Code conventions | PEP 8; PEP 484 type hints on every function and method, including the nested ones; NumPy-style docstrings; a comment above every statement. Checked with `pycodestyle`, `pydocstyle --convention=numpy` and `mypy` (no issues) |
+| Package versions | Pinned in this folder's [`requirements.txt`](requirements.txt) (Python 3.13.18) |
 | Generated CSVs, manifest, validation report | **Not committed**; regenerate them locally (about 874 MB) |
 | Last recorded build | 2026-12-04, 20:41 CAT; Python 3.14.6, NumPy 2.4.6, pandas 3.0.3 |
 | Last recorded validation | `validate_synthetic_inputs.py --learnability`: **102 of 102** structural checks passed; 5 of 12 target checks missed, all explained [below](#results-of-the-last-recorded-build) |
@@ -108,7 +111,7 @@ The generative model has a second purpose. A table with the right schema but no 
 3. **Deterministic, with separated random streams.** One master seed (42) feeds named PCG64 streams. Features and labels draw from different streams, so changing a signal scale changes the labels and nothing else.
 4. **Read back exactly as the study reads.** The validator re-reads the files from disk with the study's Task 3 reader settings, so it checks the files as the pipeline will see them, not the in-memory frames.
 5. **Conflicts are recorded, not hidden.** Where the specification contradicts itself, or cannot be satisfied, the chosen resolution is written into the manifest under `spec_resolutions` and listed [below](#known-departures-and-specification-conflicts).
-6. **Labelled as synthetic everywhere.** The tag "SYNTHETIC FIXTURE" appears in every module docstring, in the manifest (`"SYNTHETIC": true` and a `tag` string) and in this README.
+6. **Labelled as synthetic everywhere.** The manifest carries `"SYNTHETIC": true` and the "SYNTHETIC FIXTURE" `tag` string. The module docstrings of the two generators and of the build script state that every value is synthetic, and so does this README.
 
 The flow of one build is:
 
@@ -780,7 +783,7 @@ None of them affects the structural checks.
 **Documented departures (not in `spec_resolutions`).**
 
 10. **Two IEEE scores sit slightly above target** (XGBoost AP +0.012, LightGBM ROC-AUC +0.006). Tuning stopped there on purpose.
-11. **Home Credit label weights are not in Figure 9 order.** The module docstring says the label's drivers follow Figure 9 "in the same order of importance"; the weights do not. Goods price and credit (±2.20) dominate, and `annuity_ratio` has weight 0, so `AMT_ANNUITY` enters only through a squared ratio term. The realised SHAP order starts with `EXT_SOURCE_2`, not `EXT_SOURCE_3`; it is recorded in the manifest under `learnability`.
+11. **Home Credit label weights are not in Figure 9 order.** The label's drivers include the 20 Figure 9 features, but their weights are not ranked like Figure 9. (The module docstring used to claim the same order of importance; it now states this departure.) Goods price and credit (±2.20) dominate, and `annuity_ratio` has weight 0, so `AMT_ANNUITY` enters only through a squared ratio term. The realised SHAP order starts with `EXT_SOURCE_2`, not `EXT_SOURCE_3`; it is recorded in the manifest under `learnability`.
 12. **`M4` is written as T/F.** In the Kaggle file `M4` takes the levels M0, M1 and M2. The validator allows those levels, but the generator never writes them.
 13. **M-block missingness leans onto W rows.** The shares are exact, but the mask score is $-1\cdot\mathrm{nonW}+N(0,1)$, so W rows go missing first. This may be the reverse of the source pattern; it was not calibrated against it.
 14. **Minor limitations:**
@@ -795,7 +798,7 @@ None of them affects the structural checks.
 16. **Ring device fingerprints can contradict `DeviceType`.** Ring members' identity rows get an Android device, OS and browser, but `DeviceType` still follows the user's device family. In the re-run, 807 identity rows had the ring browser `chrome generic for android` with `DeviceType` = desktop.
 17. **`D3` is 0, not null, on each user's first transaction**, before its exact mask is applied; 43.9% of non-null `D3` values were 0 in the re-run.
 18. **The `EXT_SOURCE` marginals are not exactly Beta**, because the arguments of $\Phi$ have variance below 1 (§2.8).
-19. **The learnability docstring overstates its encoder.** It describes "one-hot encoding for at most 100 levels, frequency encoding above that". The code frequency-encodes only an explicit list of IEEE-CIS columns and one-hot encodes every other text column, whatever its number of levels.
+19. **The learnability encoder is simpler than the pre-registered one.** The pre-registered rule is one-hot encoding for at most 100 levels and frequency encoding above that. The code frequency-encodes only an explicit list of IEEE-CIS columns and one-hot encodes every other text column, whatever its number of levels. (The module docstring used to describe the pre-registered rule; it now describes what the code does.)
 20. **`id_27` has no fraud tilt**, although it is generated by the same tilted-choice helper as the other categorical id fields.
 
 ## Folder Contents and Key Callables
@@ -804,12 +807,13 @@ None of them affects the structural checks.
 synthetic_data_generation_scripts/
 ├── README.md                         # this file (data generation only)
 ├── data.txt                          # one-byte placeholder created with the folder; not used
-├── tfd_synthetic_common.py           # seeded streams, exact-count helpers, label model, atomic CSV writer   (11,568 bytes)
-├── tfd_synthetic_home_credit.py      # application_train.csv generator                                     (33,766 bytes)
-├── tfd_synthetic_ieee.py             # train_transaction.csv and train_identity.csv generator               (42,493 bytes)
-├── tfd_synthetic_learnability.py     # calibration aid: LR / XGBoost / LightGBM baselines, width p, TreeSHAP (9,558 bytes)
-├── build_synthetic_inputs.py         # generates, writes and hashes the files; writes the manifest           (8,920 bytes)
-└── validate_synthetic_inputs.py      # re-reads the files as the study does and checks them                  (18,089 bytes)
+├── requirements.txt                  # pinned packages of the verified environment (Python 3.13.18)
+├── tfd_synthetic_common.py           # seeded streams, exact-count helpers, label model, atomic CSV writer   (19,191 bytes)
+├── tfd_synthetic_home_credit.py      # application_train.csv generator                                     (47,778 bytes)
+├── tfd_synthetic_ieee.py             # train_transaction.csv and train_identity.csv generator               (65,022 bytes)
+├── tfd_synthetic_learnability.py     # calibration aid: LR / XGBoost / LightGBM baselines, width p, TreeSHAP (14,544 bytes)
+├── build_synthetic_inputs.py         # generates, writes and hashes the files; writes the manifest           (11,686 bytes)
+└── validate_synthetic_inputs.py      # re-reads the files as the study does and checks them                  (27,993 bytes)
 ```
 
 | Callable | Signature | Returns |
@@ -824,9 +828,10 @@ The scripts import one another by module name, so they must stay together in one
 
 ## Prerequisites
 
-- **Python 3.14.** The last recorded build used Python 3.14.6. The re-run for this README used Python 3.13.18, which also works.
-- **To build and to validate structurally:** `numpy`, `pandas` and `scipy`. Recorded versions: NumPy 2.4.6 and pandas 3.0.3 (the manifest does not record the SciPy version).
-- **For `--learnability` only:** `scikit-learn`, `xgboost` and `lightgbm`. They are imported only by `tfd_synthetic_learnability.py`, which the validator loads only when `--learnability` is given. The recorded build did not note their versions. The re-run for this README used scikit-learn 1.9.1, XGBoost 3.4.1 and LightGBM 4.7.0.
+- **Python 3.13 or 3.14.** The last recorded build used Python 3.14.6. The re-run for this README, and the pins in `requirements.txt`, use Python 3.13.18.
+- **`requirements.txt`.** This folder's `requirements.txt` pins every package, direct and transitive, at the version installed in the verified 2026-12-05 environment. Installing it into a fresh Python 3.13.18 environment on Linux reproduced that environment exactly (`pip freeze` matched), and a build with it wrote three CSVs whose SHA-256 hashes match the re-run's.
+- **To build and to validate structurally:** `numpy`, `pandas` (with `python-dateutil` and `tzdata`) and `scipy`. Pinned: NumPy 2.5.5, pandas 3.1.2, SciPy 1.18.1. The recorded build used NumPy 2.4.6 and pandas 3.0.3 (its manifest does not record the SciPy version).
+- **For `--learnability` only:** `scikit-learn`, `xgboost` and `lightgbm`, plus their dependencies `joblib`, `cloudpickle`, `threadpoolctl` and `narwhals`. They are imported only by `tfd_synthetic_learnability.py`, which the validator loads only when `--learnability` is given. Pinned: scikit-learn 1.9.1, XGBoost 3.4.1, LightGBM 4.7.0. The recorded build did not note their versions. On Linux, pip also installs the `nvidia-nccl-cu13` wheel that XGBoost declares; it is not used on CPU and is not pinned.
 - **Memory.** The validator holds the three tables read from disk, their join and a second, regenerated copy of every table at the same time. In the re-run for this README, the structural validation peaked at about 6.7 GB resident memory (6,659 MB). The `--learnability` run's peak was not measured separately, but it finished on a machine with 15 GB of RAM. A machine with 16 GB is enough.
 - **Disk.** About 874 MB for the three CSVs, plus the same again briefly while each `.tmp` file is replaced.
 - **Time.** On a desktop, generation takes under a minute and writing about three minutes. The structural validation takes a few minutes more; `--learnability` adds the cost of fitting the models on both datasets.
@@ -845,14 +850,21 @@ The scripts import one another by module name, so they must stay together in one
    source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\Activate.ps1
    ```
 
-3. **Install the packages for building and structural validation:**
+3. **Install the pinned packages** (recommended; required for byte-identical files):
    ```sh
-   python -m pip install numpy pandas scipy
+   python -m pip install -r synthetic_data_generation_scripts/requirements.txt
    ```
 
-4. **Optionally, install the packages for the learnability check:**
+   This installs the learnability packages too. To build and validate structurally only, you can instead install the three core packages at their pinned versions:
    ```sh
-   python -m pip install scikit-learn xgboost lightgbm
+   python -m pip install numpy==2.5.5 pandas==3.1.2 scipy==1.18.1
+   ```
+
+   Other versions also run, but they may produce files with different bytes (see [Reproducibility](#reproducibility)).
+
+4. **Optionally, install the code-quality tools** used to check the scripts (listed, commented out, at the end of `requirements.txt`):
+   ```sh
+   python -m pip install pycodestyle==2.15.0 pydocstyle==6.3.0 mypy==2.4.1 pandas-stubs==3.1.2.261202
    ```
 
 ## Usage
@@ -1136,6 +1148,7 @@ During a write, each file first exists as `<name>.tmp`; a crash leaves the `.tmp
 ## Reproducibility
 
 - **Determinism.** Every random draw comes from a named stream of seed 42 (§1.0). The validator regenerates both datasets in memory and compares their frame hashes with the manifest, which tests determinism without depending on CSV formatting.
+- **Documentation pass, behaviour unchanged.** The type hints, docstrings and comments added on 2026-12-05 did not change what the scripts compute. Their parsed code, with docstrings and annotations removed, is identical to the previous version, except that four `lambda` expressions became nested functions (one in `sha256_file`, three in the validator's `main`) so that they could carry hints and docstrings. The rebuilt CSVs have the same SHA-256 hashes as before the pass, and the validator again passed 102 of 102 hard checks with `--learnability`, with the same scores as the re-run below.
 - **Byte identity across environments is not guaranteed.** The file and frame hashes are stable on the same Python, NumPy, pandas and SciPy versions. Other versions can change a random-number algorithm, a floating-point routine or the CSV float formatting.
 - **Independent re-run for this README.** On 2026-12-05 the build and the structural validator were re-run on Linux with Python 3.13.18, NumPy 2.5.5, pandas 3.1.2 and SciPy 1.18.1. The validator passed all 100 structural checks in 46.6 s, and its only target misses were the three expected by design (departures 1, 4 and 5). Generation took 28.1 s and writing 12.7 s, 82.4 s and 1.7 s on four CPU cores. Every exact count in this README was reproduced, as were the recorded diagnostics: the latent-logit standard deviations 1.033 and 2.257, the fraud rates 5.56% with identity and 2.83% without, and the mean $U$ of 0.248 and 0.469. The file sizes quoted above come from this re-run. The recorded hashes from 2026-12-04 were not available for comparison, so byte identity with that build was not tested.
 - **Independent `--learnability` re-run.** The same output was then validated with `--learnability` (scikit-learn 1.9.1, XGBoost 3.4.1, LightGBM 4.7.0, four cores). It passed 102 of 102 hard checks in 177.7 s and missed the same 5 of 12 target checks as the recorded build. The encoded widths were the same ($p$ = 250 and 588), and so were the HC LightGBM ROC-AUC and AP, the HC logistic ROC-AUC, the IEEE logistic ROC-AUC and the IEEE LightGBM ROC-AUC (0.7599, 0.2556, 0.7456, 0.8636, 0.9542). Three results differed slightly: HC XGBoost ROC-AUC 0.7599 (recorded 0.7594), IEEE XGBoost AP 0.7069 (recorded 0.7079) and the HC SHAP top-20 overlap 17/20 (recorded 16/20). The top-5 overlap was again 4/5. The input CSVs and the split seeds were the same, so these small differences come from the different model-library and Python versions. They are consistent with departure 15, which notes that results are bit-for-bit reproducible only on the same library versions.
@@ -1144,7 +1157,19 @@ During a write, each file first exists as `<name>.tmp`; a crash leaves the `.tmp
 
 Contributions are welcome. Please follow the conventions of the scripts:
 
-- **Style.** Follow PEP 8, give every callable full PEP 484 type hints and a NumPy-style docstring.
+- **Style.** Follow PEP 8. Give every function and method, nested ones included, full PEP 484 type hints (use the array aliases `FloatArray`, `IntArray`, `BoolArray`, `ObjectArray` and `AnyArray` from `tfd_synthetic_common.py`) and a NumPy-style docstring. Use a nested `def` rather than a `lambda`, so that it too can carry hints and a docstring. Put a comment above every statement. Before committing, check that these report nothing:
+
+  ```bash
+  pycodestyle *.py
+  ```
+
+  ```bash
+  pydocstyle --convention=numpy *.py
+  ```
+
+  ```bash
+  mypy --ignore-missing-imports *.py
+  ```
 - **Exactness.** Any new column or count must be exact by construction, through `top_k`, `allocate_by_score`, `largest_remainder` or `exact_shuffle`, and must be checked by the validator.
 - **Streams.** Draw new feature randomness from the feature stream of its dataset, and never from a label stream, so that the signal scale keeps changing labels only. Add a new sub-stream rather than reordering existing draws, because reordering changes every later value and every hash.
 - **Record departures.** Add every specification conflict to `SPEC_RESOLUTIONS` in `build_synthetic_inputs.py` and to this README.

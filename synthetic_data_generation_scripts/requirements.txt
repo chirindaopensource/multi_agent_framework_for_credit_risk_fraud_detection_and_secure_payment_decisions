@@ -1,0 +1,125 @@
+# ============================================================================#
+#
+#  Synthetic Input Generators for the Trusted Financial Data (TFD)
+#  Multi-Agent Framework Study
+#
+#  Python package requirements for the data-generation scripts in this
+#  folder only (synthetic_data_generation_scripts/), not for the study
+#  pipeline. The scripts build SYNTHETIC replicas of the Home Credit
+#  application_train.csv table and the IEEE-CIS train_transaction.csv and
+#  train_identity.csv tables, with the exact schema, counts and missingness
+#  of the study's input specification, and validate them. Every value is
+#  generated; the files are unit fixtures and must never be used to
+#  validate R2 reproduction targets.
+#
+#  Core Methodological Components:
+#  • Named PCG64 streams of one master seed: SeedSequence(42, (stream, sub))
+#  • Exact-count allocation: largest remainder, stable top-k, rank allocation
+#  • Exact missing masks, nested where the specification nests them
+#  • Latent logistic labels with an exact positive count
+#  • Gaussian copula with Beta quantiles for the EXT_SOURCE scores
+#  • Gumbel-max tilted categorical choice and shuffled Zipf popularity
+#  • Atomic CSV writes with the study's BOM and 'NaN'-token conventions
+#  • Read-back validation with the study's Task 3 reader settings
+#  • Optional learnability check: logistic regression, XGBoost, LightGBM
+#    and path-dependent TreeSHAP
+#
+#  Environment:
+#  • Python 3.13 (verified on Python 3.13.18, Linux x86_64, 2026-12-05)
+#  • Every pin below is the version installed in the verified environment.
+#    With these pins, build_synthetic_inputs.py wrote the three CSVs with
+#    the SHA-256 hashes 3ad03469... (application_train.csv), 2942cf49...
+#    (train_transaction.csv) and ff521973... (train_identity.csv), and
+#    validate_synthetic_inputs.py --learnability passed 102 of 102 hard
+#    checks.
+#  • The last recorded build (2026-12-04) used Python 3.14.6, NumPy 2.4.6
+#    and pandas 3.0.3; its SciPy and model-library versions were not
+#    recorded. Byte-identical files are guaranteed only on identical
+#    versions, so keep these pins when comparing hashes.
+#  • The standard-library modules of the import blocks (argparse, hashlib,
+#    json, logging, os, platform, sys, time, datetime, pathlib, typing)
+#    need no entry here.
+#
+#  Installation (from the repository root):
+#    python -m pip install -r synthetic_data_generation_scripts/requirements.txt
+#
+#  Paper Reference:
+#  Ogunsusi, K. L., Mezue, M. N., Ogunsusi, K. B., & Phillips, A. P.
+#  (2026). Trusted financial data for agentic commerce: A multi-agent
+#  framework for credit risk, fraud detection, and secure payment
+#  decisions. World Journal of Advanced Research and Reviews, 31(01),
+#  1317-1331. https://doi.org/10.30574/wjarr.2026.31.1.1935
+#  arXiv preprint arXiv:2611.18651. https://arxiv.org/abs/2611.18651
+#
+#  Author: CS Chirinda
+#  License: MIT
+#  Version: 1.0.0
+#
+# ============================================================================#
+
+# ----------------------------------------------------------------------------
+# Core numerical stack (build_synthetic_inputs.py, both generators,
+# tfd_synthetic_common.py and validate_synthetic_inputs.py)
+# ----------------------------------------------------------------------------
+
+# import numpy as np; import numpy.typing as npt:
+# the seeded PCG64 generators, every vectorised draw and the array aliases
+numpy==2.5.5
+
+# import pandas as pd: frame assembly, CSV writing and reading,
+# pd.util.hash_pandas_object for the frame digests
+pandas==3.1.2
+
+# Date parser required by pandas
+python-dateutil==4.0.0
+
+# Time-zone database read by pandas and zoneinfo (required on Windows)
+tzdata==2026.6
+
+# ----------------------------------------------------------------------------
+# Statistics (tfd_synthetic_home_credit.py)
+# ----------------------------------------------------------------------------
+
+# from scipy import stats: stats.norm.cdf and stats.beta.ppf for the
+# EXT_SOURCE copula and the revolving credit-limit index
+scipy==1.18.1
+
+# ----------------------------------------------------------------------------
+# Learnability check (tfd_synthetic_learnability.py, imported only by
+# validate_synthetic_inputs.py --learnability)
+# ----------------------------------------------------------------------------
+
+# from sklearn.linear_model import LogisticRegression;
+# from sklearn.metrics import average_precision_score, roc_auc_score;
+# from sklearn.model_selection import train_test_split;
+# from sklearn.preprocessing import StandardScaler
+scikit-learn==1.9.1
+
+# from xgboost import DMatrix, XGBClassifier:
+# the XGBoost baseline and its pred_contribs TreeSHAP values
+# (on Linux, pip also installs the nvidia-nccl-cu13 wheel that xgboost
+# declares; it is not used on CPU and is left to pip, not pinned here)
+xgboost==3.4.1
+
+# from lightgbm import LGBMClassifier, early_stopping:
+# the LightGBM baseline with early stopping
+lightgbm==4.7.0
+
+# Dependencies of scikit-learn (narwhals also of lightgbm; cloudpickle of
+# joblib), pinned so the learnability environment is fully reproducible
+joblib==1.6.0
+cloudpickle==3.1.3
+threadpoolctl==3.8.0
+narwhals==2.30.0
+
+# ----------------------------------------------------------------------------
+# Optional: code-quality checks (README, Contributing)
+# ----------------------------------------------------------------------------
+
+# Not needed to build or validate the data. These are the versions that
+# reported no issues on the scripts (PEP 8, NumPy docstrings, type hints):
+#   python -m pip install pycodestyle==2.15.0 pydocstyle==6.3.0 mypy==2.4.1 pandas-stubs==3.1.2.261202
+# pycodestyle==2.15.0
+# pydocstyle==6.3.0
+# mypy==2.4.1
+# pandas-stubs==3.1.2.261202
