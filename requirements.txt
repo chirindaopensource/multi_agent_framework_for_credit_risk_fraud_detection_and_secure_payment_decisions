@@ -1,0 +1,78 @@
+# ==============================================================================#
+#
+#  Trusted Financial Data for Agentic Commerce: A Multi-Agent Framework for
+#  Credit Risk, Fraud Detection, and Secure Payment Decisions
+#
+#  Pinned Python environment for the protocol-faithful (R2) reproduction of
+#  "Trusted Financial Data for Agentic Commerce: A Multi-Agent Framework for
+#  Credit Risk, Fraud Detection, and Secure Payment Decisions" by Kayode
+#  Lateef Ogunsusi, Mary Nwaife Mezue, Kazeem Busayo Ogunsusi and Adeniyi
+#  Paul Phillips (2026).
+#
+#  Pinning Policy:
+#  • Every entry is an exact == pin, never a range: Task 1 (Environment
+#    Pinning and Determinism Setup) reads the installed versions with
+#    importlib.metadata and writes them to requirements.lock.
+#  • Each pin equals the version the notebook was verified against
+#    (Python 3.14.6, Windows 11, CPU only).
+#  • The twelve study distributions below are the closed list that Task 1
+#    checks; a missing one halts the run. matplotlib, seaborn and
+#    statsmodels are part of that list although the pipeline imports none
+#    of them directly.
+#  • The Python standard library modules of the import block (csv,
+#    hashlib, importlib.metadata, json, pickle, zipfile and the rest) need
+#    no entry here.
+#
+#  Version Selection Notes:
+#  • scikit-learn must provide ColumnTransformer.get_feature_names_out,
+#    whose numerical__ and categorical__ prefixes Task 7 asserts.
+#  • torch is the MLP framework (arch_n2_mlp.framework == "pytorch"). The
+#    verified build is the CPU wheel 2.15.0+cpu; under PEP 440 the pin
+#    torch==2.15.0 is satisfied by it. To install that exact wheel, add
+#    --index-url https://download.pytorch.org/whl/cpu to the pip command.
+#  • lightgbm runs with deterministic=True and force_col_wise=True, and
+#    xgboost with tree_method="hist"; both behaviours are version specific,
+#    which is why the boosters are pinned exactly.
+#
+#  Paper Reference:
+#  Ogunsusi, K. L., Mezue, M. N., Ogunsusi, K. B., & Phillips, A. P. (2026).
+#  Trusted Financial Data for Agentic Commerce: A Multi-Agent Framework for
+#  Credit Risk, Fraud Detection, and Secure Payment Decisions. arXiv preprint
+#  arXiv:2611.18651. https://arxiv.org/abs/2611.18651
+#
+#  Author: CS Chirinda
+#  License: MIT
+#  Version: 1.0.0
+#
+# ==============================================================================#
+
+# Numerical and tabular core
+numpy==2.4.6
+pandas==3.0.3
+scipy==1.18.0
+
+# Preprocessing pipeline, Logistic Regression and Random Forest baselines
+scikit-learn==1.9.0
+joblib==1.5.3
+
+# Gradient-boosted baselines (the XGBoost model supplies R_C and R_F)
+xgboost==3.4.1
+lightgbm==4.7.0
+
+# MLP baseline
+torch==2.15.0
+
+# TreeSHAP global and local attribution
+shap==0.54.1
+
+# Remaining distributions of the Task 1 closed list
+matplotlib==3.11.0
+seaborn==0.13.2
+statsmodels==0.14.6
+
+# Reading config.yaml in the usage example
+PyYAML==6.0.3
+
+# Running the notebook
+notebook==7.5.7
+ipykernel==6.31.0
