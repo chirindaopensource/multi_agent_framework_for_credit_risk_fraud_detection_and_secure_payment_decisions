@@ -1,0 +1,600 @@
+## Key callables, Tasks 1 to 38
+
+This document discusses the 38 final task orchestrators of the research pipeline in the `multi_agent_framework_for_credit_risk_fraud_detection_and_secure_payment_decisions_draft.ipynb` notebook, one per task, in notebook order. Task 35's `reproduce_study_task_35` is the top-level orchestrator of the whole study: it executes Tasks 1 to 34 for both datasets in the fixed stage order, twice, and compares the two passes. Task 36 drives it across the sensitivity arms, and Tasks 37 and 38 reconcile and report its result.
+
+Each orchestrator validates its boundary arguments, calls its task's step callables in their fixed order and writes the task's artefacts atomically. Step callables and private helpers are described inside their parent task, not counted separately. Where a task exposes a short wiring alias (Task 14's `configure_imbalance`), the entry discusses the implementation the alias forwards to.
+
+Python implementation author: **CS Chirinda**.
+
+**Sources.** Each entry is taken from the orchestrator's signature and documented contract, from the step callables it calls, and from the notebook's study configuration `TFD_STUDY_CONFIG`. The methodological standard is the paper, Kayode Lateef Ogunsusi, Mary Nwaife Mezue, Kazeem Busayo Ogunsusi and Adeniyi Paul Phillips (2026), *Trusted Financial Data for Agentic Commerce: A Multi-Agent Framework for Credit Risk, Fraud Detection, and Secure Payment Decisions* (the `latex_context.txt`). Quotations come from that source, and equation numbers follow its Section 5, (1) to (9).
+
+**How the 38 tasks fit together.** The paper proposes a trust-gated decision layer: a per-record data-trust score is turned into an uncertainty signal, fused with a model-generated risk probability, and mapped to Approve, Review or Decline by two thresholds. The paper publishes no code, no thresholds and no fusion weights, so the pipeline reconstructs the protocol (fidelity R2) and records every free choice in a Decision Log and every departure in a Deviation Register:
+
+- Tasks 1–2: environment pinning and determinism, and the governance artefacts (Decision Log, Deviation Register, ingestion manifest).
+- Tasks 3–6: ingestion of the three Kaggle tables, the fifteen schema assertions, cleansing with missingness capture, and the IEEE-CIS transaction–identity join.
+- Tasks 7–10: forensic checks of the fitted preprocessor, the reproduction-added columns, the frozen stratified partitions and the exploratory analysis.
+- Tasks 11–14: the training-only feature audit, high-cardinality frequency encoding, the shared two-branch preprocessor and the class-imbalance configuration.
+- Tasks 15–21: the five baselines (Logistic Regression, Random Forest, XGBoost, LightGBM, MLP), the eight-metric layer and the paired statistical inference.
+- Tasks 22–29: the trust construct, the component signals, the fusion operator, the threshold recovery, the fixed policy, the two adaptive mechanisms and the rank-invariance verification.
+- Tasks 30–34: probability calibration, global and local SHAP, the fairness analysis and the verification harness.
+- Tasks 35–38: the end-to-end orchestrator, the one-at-a-time robustness sweep, the reconciliation with the published figures and the reporting artefacts.
+
+**Format of each entry.** Inputs, Process, Outputs, Transformation (how input data become output data), Research role (the element of the paper the callable implements, with a quotation), Equations, and Implementation distinction (where the code makes a declared choice the paper leaves open).
+
+**Notation.** Record $x_{i}$ of the trusted dataset $D_T$; completeness $C_i$, quality $Q_i$, identity confidence $I_i$ and provenance $P_i$; trust $T(x_i)$ and uncertainty $U(x_i)$; credit, fraud and behavioural risk $R_C$, $R_F$ and $R_B$; fused score $R_O$; thresholds $\theta_1$ and $\theta_2$. The core of the study is the fusion operator (8) and the three-state rule (9):
+
+$$
+R_O(x_i)=\alpha R_C(x_i)+\beta R_F(x_i)+\gamma R_B(x_i)+\delta U(x_i),\qquad D(x_i)=\begin{cases}\mathrm{Approve}, & R_O(x_i)\lt\theta_1\cr\mathrm{Review}, & \theta_1\leq R_O(x_i)\lt\theta_2\cr\mathrm{Decline}, & R_O(x_i)\geq\theta_2\end{cases}
+$$
+
+**Data boundary.** The published figures that the code compares against (Tables 5 and 6, the Fig. 5 to Fig. 9 readings, the class-weight ratios and the decision counts) are comparison values held in `TFD_STUDY_CONFIG["verification_targets"]`, never values an orchestrator returns as computed. Every reported estimate is computed from the frames handed in. The raw Kaggle files are not distributed with the repository; without them the notebook stops at the status `BLOCKED_MISSING_RAW_INPUTS` instead of inventing data. The paper contains no large language model component, and the pipeline adds none: its five "agents" are deterministic functions of (5) to (8).
+
+### Task 1 — `setup_environment_task_1`
+
+- **Inputs**: `config` (the study configuration), `output_dir`.
+- **Process**: resolves and pins the twelve named distributions through `importlib.metadata`, writes `requirements.lock`; introspects interpreter, platform, CPU, RAM and GPU and writes the environmental manifest with the lock digest; seeds every generator from the master seed; runs the determinism smoke test; verifies that the seeding and smoke-test reports agree.
+- **Outputs**: `environmental_manifest`, `requirements_lock`, `seeding`, `determinism_smoke_test`, `decision_log_path`, `deviation_register_path` and `determinism_consistency`.
+- **Transformation**: the configuration and the live interpreter become a hashed manifest, an exact `==` lock file and a seeded process whose repeated fit and prediction are proven byte-identical.
+- **Research role**: supplies the reproducibility the paper asserts but does not document; the paper states only that splitting "was applied using a fixed random state to preserve minority-class representation and ensure consistent experimental partitions".
+- **Equations**: the smoke test's zero-tolerance identity on two seeded fit-and-predict cycles $a$ and $b$, with master seed $s=42$:
+
+$$
+\mathrm{SHA256}\left(\hat{p}^{(a)}\right)=\mathrm{SHA256}\left(\hat{p}^{(b)}\right).
+$$
+
+- **Implementation distinction**: a RAM shortfall below the 32 GB minimum is logged, not fatal; `torch.use_deterministic_algorithms(True, warn_only=True)` is used and any warn-only fallback is registered as a deviation.
+
+### Task 2 — `initialize_governance_task_2`
+
+- **Inputs**: `config`, `output_dir`, `data_paths` (the three raw files), `environment` (the Task 1 report, optional).
+- **Process**: instantiates the six-row Decision Log and the seven-row Deviation Register from their configuration templates; streams the three raw files through SHA-256 and records sizes, access dates and Kaggle URLs in the ingestion manifest; registers the two paper-absence findings; binds the three artefact paths in the module registry.
+- **Outputs**: `decision_log`, `deviation_register`, `ingestion_manifest`, `environment`, `environment_digest` and `governance_state`.
+- **Transformation**: configuration templates and raw files become three governance artefacts, refreshed from disk so no stale row count is returned.
+- **Research role**: implements the pre-registration discipline the study needs, because the paper reports results whose weights and thresholds it does not state; the Deviation Register records departures such as the missing publisher checksums.
+- **Equations**: the row tallies at instantiation and the digest of each raw file $f$:
+
+$$
+\lvert\mathrm{DecisionLog}\rvert=6,\qquad \lvert\mathrm{DeviationRegister}\rvert=7,\qquad h_f=\mathrm{SHA256}(\mathrm{bytes}(f)).
+$$
+
+- **Implementation distinction**: the two registers are strictly separate files with their own schemas; appends go through one funnel that validates key order and deduplicates by `paper_statement`.
+
+### Task 3 — `run_task_3`
+
+- **Inputs**: `frames` (source paths keyed `hc_raw`, `ieee_tx_raw`, `ieee_id_raw`), `schemas`, `config`, `output_dir`, `environment` (optional).
+- **Process**: reads Home Credit with its declared dtype map and restricted null tokens; reads the transaction table with `keep_default_na=False` and `na_values=["", "NA"]` so the literal `"NaN"` in `M1`–`M9` survives; reads the identity table, extracts the transaction keys and computes the identity coverage; writes the validation report and runtime manifest.
+- **Outputs**: `hc_raw`, `ieee_tx_raw`, `ieee_id_raw`, `coverage_kappa`, `identity_key_set`, `dtype_maps`, `runtime_manifest` (and path), `validation_report` (and path).
+- **Transformation**: three CSV files become three typed frames of shapes (307,511, 122), (590,540, 394) and (144,233, 41), plus a coverage scalar.
+- **Research role**: ingests the two benchmarks the paper evaluates: "The Home Credit dataset contained 307,511 observations and 122 original variables" and "The IEEE-CIS dataset combines transaction and identity information using the TransactionID identifier".
+- **Equations**: the identity coverage, which the paper never reports:
+
+$$
+\kappa_{\mathrm{cov}}=\frac{\lvert\mathrm{unique}(\mathrm{ID}_{\mathrm{id}})\rvert}{\lvert\mathrm{unique}(\mathrm{ID}_{\mathrm{tx}})\rvert}=\frac{144{,}233}{590{,}540}=0.24425.
+$$
+
+- **Implementation distinction**: the orchestrator performs no coverage arithmetic itself; the reader's null settings are recorded in the manifest, because they decide how many cells later count as missing.
+
+### Task 4 — `validate_inputs_task_4`
+
+- **Inputs**: `dfs` (the three raw frames), `config`, `output_dir`, `level_counts` (high-cardinality level counts).
+- **Process**: Step 1 runs the fifteen named schema assertions (six Home Credit, six transaction, three identity) and persists the registry; Step 2 recomputes base rates and imbalance ratios from raw counts and compares them with the configuration; Step 3 checks the configuration's own consistency, including the block census and the one-hot dimensionality argument.
+- **Outputs**: `validation_report`, `arithmetic_foundation`, `config_consistency`, `all_passed` and `validation_report_path`.
+- **Transformation**: frames and configuration become a pass/fail registry; partial progress is persisted before any halt.
+- **Research role**: verifies the dataset facts of Table 4, for example that 20,663 transactions "(3.499\%) were labeled as fraudulent, while 569,877 (96.501\%) were legitimate".
+- **Equations**: the arithmetic foundation recomputed in float64 (tolerance $10^{-4}$):
+
+$$
+\pi_{\mathrm{HC}}=\frac{24{,}825}{307{,}511}=0.080729,\qquad \frac{n_0}{n_1}\Big\rvert_{\mathrm{HC}}=11.3872,\qquad \pi_{\mathrm{IEEE}}=0.034990,\qquad \frac{n_0}{n_1}\Big\rvert_{\mathrm{IEEE}}=27.5796.
+$$
+
+- **Implementation distinction**: the ratios are recomputed from integer counts and corrected to five significant figures (11.3872 and 27.5796), replacing the transcribed 11.3868 and 27.5792.
+
+### Task 5 — `run_task_5`
+
+- **Inputs**: `frames` (Home Credit and the merged IEEE-CIS frame), `config`, `output_dir`, `environment_manifest`, `expected_sentinel_count`.
+- **Process**: per dataset, Step 2 captures missingness on the raw frame first; Step 1 handles the Home Credit `DAYS_EMPLOYED` sentinel 365,243 (55,374 rows) with an int8 flag; Step 3 maps `M1`–`M9` literal `"NaN"` to `"NOT_APPLICABLE"`, other categorical nulls to `"MISSING"`, downcasts numerics and demarcates the model matrix.
+- **Outputs**: `frames`, `column_partitions`, `sentinel_counts`, `completeness_summary`, `decision_log_path`, `environment_manifest_keys`, `pipeline_log` and `validation_report_path`.
+- **Transformation**: raw frames become conditioned frames carrying `MISSING_COUNT_iT` (int16) and `C_i` (float64), with 120 and 432 predictive columns.
+- **Research role**: implements the completeness score on which "The Data Trust Agent estimated record-level trust from data completeness" relies.
+- **Equations**: the missing count and completeness over the $p_0$ predictive columns, captured before any imputation:
+
+$$
+M_i=\sum_{j=1}^{p_0}\mathbb{1}\left[x_{ij}^{\mathrm{raw}}\ \mathrm{is\ null}\right],\qquad C_i=1-\frac{M_i}{p_0},\qquad p_0\in\lbrace 120,432\rbrace.
+$$
+
+- **Implementation distinction**: on IEEE-CIS the capture runs after the join, so the 75.575 percent of rows without identity records count their missing identity block; `"MISSING"` and `"NOT_APPLICABLE"` stay distinct tokens.
+
+### Task 6 — `merge_ieee_cis_task_6`
+
+- **Inputs**: `df_tx`, `df_id`, `config`, `output_dir`.
+- **Process**: captures the identity key set before either frame is touched; Step 1 runs the left outer join on `TransactionID` with `validate="one_to_one"`; Step 2 verifies dimensions, suffix collisions, the label sum and positional order; Step 3 materialises the int8 `identity_present` indicator and appends the register entry.
+- **Outputs**: the merged frame, (590,540, 435) in the canonical case: 394 transaction columns, 40 non-key identity columns and the indicator.
+- **Transformation**: two tables become one transaction-ordered frame whose label sum stays 20,663 and whose indicator sums to 144,233.
+- **Research role**: implements "transaction and identity records were first merged using TransactionID", yielding the 434 variables the paper reports.
+- **Equations**: the column and coverage identities checked after the join:
+
+$$
+394+41-1=434,\qquad \frac{1}{n}\sum_{i=1}^{n}\mathrm{identity}_{i}=\kappa_{\mathrm{cov}}=0.24425.
+$$
+
+- **Implementation distinction**: `identity_present` is an audit column excluded from the model matrix; the register records that the paper ignores this provenance signal.
+
+### Task 7 — `verify_forensic_design`
+
+- **Inputs**: `preprocessor_fit` (the fitted transformer), `config`, `output_dir` (optional), keyword `df_train` and `dataset_name`.
+- **Process**: Step 1 runs the coexistence test (`categorical__CODE_GENDER_F` and `categorical__CODE_GENDER_M` both present, so `drop=None`); Step 2 checks that every name matches `^(numerical|categorical)__` and that no `remainder__` name exists; Step 3 checks dtype-driven branch membership (`categorical__FLAG_OWN_CAR_N`, `numerical__FLAG_DOCUMENT_3`, `numerical__EXT_SOURCE_3`).
+- **Outputs**: a report with `feature_names`, `n_features`, the three step reports, the register entries, `artefacts` and `passed`.
+- **Transformation**: a fitted transformer becomes a verified feature-name list; on failure the exception is raised after registration and no artefact is written.
+- **Research role**: verifies the paper's claim that "categorical variables were transformed into machine-readable representations through the fitted preprocessing pipeline", including the published feature names of Fig. 9.
+- **Equations**: the full dummy set of each categorical variable $j$ with levels $\mathcal{L}_j$, which the coexistence test proves:
+
+$$
+\sum_{l\in\mathcal{L}_j}\mathbb{1}\left[x_{ij}=l\right]=1\quad\text{for every record }i.
+$$
+
+- **Implementation distinction**: authored in Task 7 but invoked by Task 35 immediately after Task 13 fits the preprocessor, as a hard halt; the third step, omitted by one task list, is implemented.
+
+### Task 8 — `derive_reproduction_columns_task_8`
+
+- **Inputs**: `df`, `dataset_name`, `config`, `schema_registry`, `excluded_columns`, `runtime_context` (all but the first three optional).
+- **Process**: Step 1 finalises `DAYS_EMPLOYED_IS_SENTINEL` on the configured arm; Step 2 finalises the read-only `MISSING_COUNT_iT`; Step 3 locks `C_i` and reports its distribution under two denominators; the registry is extended in the fixed order and the three artefacts are cross-checked.
+- **Outputs**: the extended schema registry and the runtime context with the completeness distribution summary.
+- **Transformation**: the conditioned frame gains three locked, typed reproduction columns; no value is recomputed after imputation.
+- **Research role**: realises the completeness input to (2), which the paper names but never defines operationally.
+- **Equations**: the bounds and the dual convention, where $E$ is the excluded block (building statistics for Home Credit, the identity block for IEEE-CIS):
+
+$$
+0\leq C_i\leq 1,\qquad C_{i}^{\mathrm{excl}}=1-\frac{M_i-M_{i}^{E}}{p_0-\lvert E\rvert},\qquad U_i=1-C_i.
+$$
+
+- **Implementation distinction**: a mismatch with the expected uncertainty bands (0.25–0.30 Home Credit, 0.55–0.70 IEEE-CIS) is logged as a finding and does not halt.
+
+### Task 9 — `construct_partitions_task_9`
+
+- **Inputs**: `df`, `dataset_name`, `label_col`, `config`, `output_dir`, `runtime_manifest_path`.
+- **Process**: draws one stratified 80/20 split on row positions with seed 42; carves a stratified 10 percent validation fold from the training side only; serialises the three index vectors as little-endian int64, hashes each and records the digests in the manifest.
+- **Outputs**: `train_idx`, `val_idx`, `test_idx`, `sha256`, `archive_path`, `manifest_path` and `partition_plan`.
+- **Transformation**: a frame becomes three disjoint, exhaustive position vectors; the test digest is the anchor every later evaluation must reproduce.
+- **Research role**: implements "stratified train-test splitting was applied using a fixed random state", and the claim that "the same deterministic train-test partition was maintained across all baseline and TFD experiments".
+- **Equations**: the partition and its checkpoints (within one row):
+
+$$
+\mathcal{I}_{\mathrm{tr}}\cup\mathcal{I}_{\mathrm{val}}\cup\mathcal{I}_{\mathrm{te}}=\lbrace 0,\dots,n-1\rbrace,\qquad n_{\mathrm{te}}^{\mathrm{HC}}=61{,}502,\qquad n_{\mathrm{te}}^{\mathrm{IEEE}}=118{,}108.
+$$
+
+- **Implementation distinction**: the validation fraction is a pre-registered absent parameter; the test positions are never touched by the validation carve.
+
+### Task 10 — `run_eda_task_10`
+
+- **Inputs**: `df_train`, `df_test`, `dataset_name`, `config`, `output_dir`, and the optional `environment_report`, `test_index`, `expected_test_sha256`.
+- **Process**: emits the class-balance report, the per-column missingness profile computed on each side independently, and the domain audit (Home Credit region ratings, loan arithmetic and `EXT_SOURCE` coverage; IEEE-CIS e-mail-domain mismatch and `ProductCD` mix); recomputes the test-index digest when an anchor is supplied.
+- **Outputs**: `dataset_name`, `class_balance`, `missingness_profile`, the domain audit, provenance, the report path and the report's SHA-256 digest.
+- **Transformation**: two partitions become a written, hashed exploratory report; no frame is altered.
+- **Research role**: implements the "exploratory data analysis" stage of the experimental pipeline.
+- **Equations**: the odds ratio and the per-column, per-side missing rate:
+
+$$
+\mathrm{odds}=\frac{n_0}{n_1},\qquad r_{j}^{\mathrm{side}}=\frac{1}{n_{\mathrm{side}}}\sum_{i\in\mathrm{side}}\mathbb{1}\left[x_{ij}\ \mathrm{is\ null}\right].
+$$
+
+- **Implementation distinction**: the e-mail mismatch rate is reported with its denominator (rows where both domains are present), because the paper gives neither.
+
+### Task 11 — `audit_features_task_11`
+
+- **Inputs**: `df_train` (the demarcated training feature frame), `config`, `df_test` (optional, advisory only).
+- **Process**: applies the missingness filter, then the variance filter (zero variance and modal share above 0.999), then the duplicate filter (hash buckets, exact pairwise check, first column kept), then validates the membership census.
+- **Outputs**: `retained`, `dropped` (reason-tagged ledger), `duplicate_pairs`, `predictive_width`, `audit_report_rows`, `test_only_missing`, `boundary_flags`, `self_tests` and `membership`.
+- **Transformation**: a column list becomes a frozen retained list and a complete drop ledger computed on training rows only.
+- **Research role**: implements "Featureauditing was then performed to retain the variables selected for downstream modeling", whose criterion the paper does not state.
+- **Equations**: the two retention rules on training statistics:
+
+$$
+\mathrm{drop}\ j\iff r_{j}^{\mathrm{tr}}\gt 0.95\ \ \text{or}\ \ \max_{l}\frac{n_{jl}}{n_{\mathrm{tr}}}\gt 0.999.
+$$
+
+- **Implementation distinction**: `"MISSING"` and `"NOT_APPLICABLE"` count as valid levels in the variance filter; self-checks confirm, for example, that `OWN_CAR_AGE` survives and `C5` drops.
+
+### Task 12 — `run_task_12`
+
+- **Inputs**: `df_train`, `df_val`, `df_test`, `dataset_name`, `config`, `output_dir`, and the optional `numeric_columns`, `audit_dropped_columns`, `environment_provenance`, `decision_log_path`.
+- **Process**: counts training levels of every retained categorical (and declared numeric-typed categoricals such as `card1`); applies frequency encoding to columns above 100 levels on all three splits from training maps only; projects the post-encoding width and asserts the configured band; writes the manifest and one Decision Log row.
+- **Outputs**: the census, the encoded splits, the frequency maps, the projected width $p$ and its components, and the artefact paths.
+- **Transformation**: high-cardinality columns become float32 `__freq` columns; unseen levels map to 0.0 and are counted as drift.
+- **Research role**: makes the paper's one-hot design feasible: naive encoding of `card1` (13,553 levels) and `DeviceInfo` (about 1,786) would exceed 10,000 columns.
+- **Equations**: the training frequency map and the width band:
+
+$$
+f_{j}(v)=\frac{1}{n_{\mathrm{tr}}}\sum_{i\in\mathrm{tr}}\mathbb{1}\left[x_{ij}=v\right],\qquad 200\leq p_{\mathrm{HC}}\leq 260,\qquad 400\leq p_{\mathrm{IEEE}}\leq 650.
+$$
+
+- **Implementation distinction**: the sensitivity arm excludes these columns instead; the raw columns stay on the frame for audit but leave the model matrix.
+
+### Task 13 — `run_task_13`
+
+- **Inputs**: `X_train`, `X_val`, `X_test`, `numeric_cols`, `categorical_cols`, `config`.
+- **Process**: builds one `ColumnTransformer` with a `"numerical"` median `SimpleImputer` branch and a `"categorical"` `"MISSING"`-fill plus `OneHotEncoder(drop=None, handle_unknown="ignore")` branch; fits it once on training rows (Branch U); fits a `StandardScaler` on the `numerical__` columns of Branch U only (Branch S); transforms the three splits; asserts the matrix suite.
+- **Outputs**: `preprocessor`, `scaler`, `feature_names` (with digest), `p`, the index vectors and the six float32 matrices `X_train_U` to `X_test_S`, with the unseen-level and leakage evidence.
+- **Transformation**: three frames become six finite matrices sharing one vocabulary and one width $p$.
+- **Research role**: implements "The preprocessing transformations were fitted exclusively on the training partition and subsequently applied to the test partition to reduce the risk of information leakage".
+- **Equations**: the Branch S standardisation, with training moments only:
+
+$$
+z_{ij}=\frac{x_{ij}-\hat{\mu}_{j}^{\mathrm{tr}}}{\hat{\sigma}_{j}^{\mathrm{tr}}},\qquad j\in\mathcal{J}_{\mathrm{num}}.
+$$
+
+- **Implementation distinction**: a single transformer feeds both branches, so the tree models (U) and the linear and neural models (S) see identical imputation statistics and one-hot levels.
+
+### Task 14 — `configure_imbalance_task_14`
+
+- **Inputs**: `df_train`, `dataset_name`, `config`, `decision_log_path` (optional).
+- **Process**: refuses any configuration that enables synthetic oversampling; computes balanced class weights from training labels; binds each estimator's mechanism (LR `class_weight="balanced"`, RF `"balanced_subsample"`, XGBoost `scale_pos_weight`, LightGBM `is_unbalance=True`); draws the MLP-only 1:1 undersample with seed 42.
+- **Outputs**: the frozen weight record, the per-estimator bindings, the undersampled index vector with its discarded-negative fraction and logit shift, and the registration rows.
+- **Transformation**: a label vector becomes weights and an undersample; validation and test matrices are untouched.
+- **Research role**: implements "Class weighting was used where supported by the respective algorithms, while controlled random undersampling was used for the MLP training workflow" and "No general SMOTE-based oversampling procedure was applied".
+- **Equations**: the balanced weights and their ratio:
+
+$$
+w_c=\frac{n_{\mathrm{tr}}}{2n_{\mathrm{tr},c}},\qquad \frac{w_1}{w_0}=\frac{n_{\mathrm{tr},0}}{n_{\mathrm{tr},1}}.
+$$
+
+- **Implementation distinction**: no prior-shift correction is applied to the MLP's 50 percent training prevalence; the induced logit shift is recorded instead. `configure_imbalance` is the wiring alias that forwards to this function.
+
+### Task 15 — `run_task_15`
+
+- **Inputs**: `dataset_name`, `split_matrices` (`X_train_S`, `X_test_S`), `labels`, `test_index`, `expected_test_sha256`, `config`, `output_dir`, `registry` (optional).
+- **Process**: fits `LogisticRegression(solver="lbfgs", penalty="l2", C=1.0, max_iter=2000, class_weight="balanced")` on Branch S; asserts the test-index digest and emits probabilities and hard labels at 0.5; records the measured fit duration with its threading context; writes the run manifest.
+- **Outputs**: the fitted model, the test probability and hard-label vectors, the timing row and the manifest, registered under the dataset key.
+- **Transformation**: scaled matrices become a continuous score and a binary decision per test record.
+- **Research role**: "Logistic Regression served as the interpretable linear baseline".
+- **Equations**: the weighted, L2-regularised objective with $\tilde{y}_i\in\lbrace -1,1\rbrace$:
+
+$$
+\min_{\mathbf{w},b}\ \frac{1}{2}\lVert\mathbf{w}\rVert_{2}^{2}+C\sum_{i}w_{y_i}\log\left(1+e^{-\tilde{y}_i(\mathbf{w}^{\top}\mathbf{x}_i+b)}\right),\qquad C=1.
+$$
+
+- **Implementation distinction**: L2 is mandatory because `drop=None` one-hot columns are collinear with the intercept; training time is not compared with TFD inference time, as the paper itself notes.
+
+### Task 16 — `train_random_forest_task_16`
+
+- **Inputs**: `X_train_U`, `y_train`, `weights`, `config`, `X_test_U`, `feature_names`, `dataset_name`, `registry`, `test_index`, `expected_test_index_sha256`, `output_dir`, `environment`.
+- **Process**: pre-registers seven hyperparameters; fits `RandomForestClassifier(n_estimators=300, max_depth=20, min_samples_leaf=5, max_features="sqrt", class_weight="balanced_subsample")` on Branch U and records its duration; predicts after the digest check; extracts impurity importances.
+- **Outputs**: `(fitted_model, bundle, best_iteration)`, where the bundle carries the test vectors, the importance table and the manifest.
+- **Transformation**: unscaled matrices become averaged tree probabilities and a Gini importance table labelled as not comparable to SHAP.
+- **Research role**: "Random Forest provided an ensemble-based approach capable of modeling nonlinear relationships and feature interactions", with "controlled model complexity".
+- **Equations**: the ensemble probability over $B=300$ trees:
+
+$$
+\hat{p}(\mathbf{x})=\frac{1}{B}\sum_{b=1}^{B}\hat{p}_{b}(\mathbf{x}).
+$$
+
+- **Implementation distinction**: the fitted model is kept in memory only; no model is pickled.
+
+### Task 17 — `train_xgboost_baseline_task_17`
+
+- **Inputs**: `X_train`, `y_train`, `X_val`, `y_val`, `X_test`, `config`, `dataset_name`, `environment_report`, `test_index`, `expected_test_sha256` (the last two optional).
+- **Process**: instantiates `XGBClassifier(tree_method="hist", n_estimators=2000, learning_rate=0.05, max_depth=6, subsample=0.8, colsample_bytree=0.8, scale_pos_weight=ratio, eval_metric="auc", early_stopping_rounds=50)`; fits with early stopping on the validation fold; predicts at the best iteration on test and training rows.
+- **Outputs**: a run record with the model, the best iteration, test and training probabilities, hard labels, the engine designation and the environment digest.
+- **Transformation**: Branch U matrices become best-iteration scores; the training scores feed Task 30's train-only calibration.
+- **Research role**: "For IEEE-CIS, XGBoost served as the underlying fraud-risk model based on its strong overall PR-AUC, F1-score, and MCC performance".
+- **Equations**: the regularised boosting objective with the positive-class weight:
+
+$$
+\mathcal{L}=\sum_{i}s_{i}\ell\left(y_{i},\hat{y_{i}}\right)+\sum_{k}\left(\gamma T_{k}+\frac{1}{2}\lambda\lVert\mathbf{w_{k}}\rVert^{2}\right),\qquad s_{i}=\begin{cases}w_{1}/w_{0}, & y_{i}=1\cr 1, & y_{i}=0\end{cases}
+$$
+
+- **Implementation distinction**: a fit that reaches the 2,000-round ceiling without early termination is escalated, not accepted.
+
+### Task 18 — `train_lightgbm_task_18`
+
+- **Inputs**: `X_train_U`, `y_train`, `X_val_U`, `y_val`, `X_test_U`, `test_index`, `expected_test_index_sha256`, `config`, `dataset_name`, `context` (optional).
+- **Process**: builds `LGBMClassifier(num_leaves=64, learning_rate=0.05, feature_fraction=0.8, bagging_fraction=0.8, is_unbalance=True, n_estimators=2000, deterministic=True, force_col_wise=True)`; fits with `early_stopping(50)` on validation AUC; predicts at the best iteration after the digest check.
+- **Outputs**: `(fitted_model, bundle, best_iteration)`; the bundle reports whether the best weights were restored.
+- **Transformation**: Branch U matrices become best-iteration probabilities and labels at 0.5.
+- **Research role**: "XGBoost and LightGBM were included as gradient-boosting methods widely applied to structured financial data", using "histogram-based tree construction".
+- **Equations**: the early-stopping rule on the validation AUC with patience 50:
+
+$$
+m^{\ast}=\arg\max_{m}\mathrm{AUC}_{\mathrm{val}}(m),\qquad \text{stop when }m-m^{\ast}=50.
+$$
+
+- **Implementation distinction**: its probability scale is not recalibrated to match XGBoost, so divergent operating points at similar AUC are reported as a finding.
+
+### Task 19 — `run_task_19`
+
+- **Inputs**: `X_train_undersampled_S`, `y_train_undersampled`, `X_val_S`, `y_val`, `X_test_S`, `y_test`, `weights`, `config`, `dataset_name`, `output_dir`, `environment_report`, `test_index`, `recorded_input_width`.
+- **Process**: authors the network $p\to 256\to 128\to 64\to 1$ with GELU, dropout 0.30 and Glorot-uniform weights; records the authored substitutions; trains with `BCEWithLogitsLoss`, Adam ($10^{-3}$, weight decay $10^{-5}$), `ReduceLROnPlateau` and patience-8 early stopping on the validation average precision; restores the best weights and predicts.
+- **Outputs**: a run record with the network descriptor, parameter count, best epoch, test probabilities and labels, and the test-index digest.
+- **Transformation**: an undersampled scaled matrix becomes a trained network whose logits are mapped to probabilities only at inference.
+- **Research role**: "The MLP provided a neural-network baseline", trained with "early stopping for the MLP" and "random undersampling of the training data".
+- **Equations**: the forward pass and loss, with $\phi$ the GELU activation:
+
+$$
+\mathbf{h}_1=\phi(W_1\mathbf{x}+\mathbf{b}_1),\ \ \mathbf{h}_2=\phi(W_2\mathbf{h}_1+\mathbf{b}_2),\ \ \mathbf{h}_3=\phi(W_3\mathbf{h}_2+\mathbf{b}_3),\ \ z=\mathbf{w}_{4}^{\top}\mathbf{h}_3+b_4,\ \ \hat{p}=\sigma(z).
+$$
+
+- **Implementation distinction**: validation runs on the full, un-undersampled fold; the configuration's `glorot_uniform` is primary and the task text's "Glorot normal" is registered as a variance.
+
+### Task 20 — `run_metric_layer_task_20`
+
+- **Inputs**: `prediction_registry` (keyed `DATASET::estimator`), `config`, `output_dir`, `environment` and `deviation_register_path` (optional).
+- **Process**: retrieves the build-time metric self-test; emits the ten-row baseline table (five models by two datasets); asserts that both curve columns are present; verifies the F1 identity; assembles the published-figure analogues; persists the table, manifest and register note.
+- **Outputs**: `baseline_table`, `self_test`, `f1_verification`, `ieee_table5_analogue`, `curve_legend_analogue`, `guard_annotations`, `table_path`, `deviation_notes`, `deviation_register`, `run_manifest` and `manifest_path`.
+- **Transformation**: registered score and label vectors become eight metrics per model.
+- **Research role**: implements "Accuracy, Precision, Recall, F1-score, ROC-AUC, PR-AUC, and Matthews Correlation Coefficient (MCC)".
+- **Equations**: the threshold metrics from the confusion cells, computed in float64:
+
+$$
+F_1=\frac{2TP}{2TP+FP+FN},\qquad \mathrm{MCC}=\frac{TP\cdot TN-FP\cdot FN}{\sqrt{(TP+FP)(TP+FN)(TN+FP)(TN+FN)}},\qquad \mathrm{AP}=\sum_{k}(R_k-R_{k-1})P_k.
+$$
+
+- **Implementation distinction**: step-wise AP and trapezoidal PR-AUC are reported side by side, because the paper's Fig. 3 ("PR-AUC") and Fig. 5 ("AP") are not comparable.
+
+### Task 21 — `run_statistical_inference_task_21`
+
+- **Inputs**: `predictions_registry`, `y_true`, `config`, keyword `output_dir`.
+- **Process**: runs the stratified paired bootstrap ($B=10{,}000$, seed 42, one shared resample set for all models), the DeLong test for every model pair and McNemar's exact test on the hard labels, and requires the three steps to report the same models in the same order.
+- **Outputs**: `task`, `bootstrap_ci`, `delong`, `mcnemar`, `seed` and `output_dir`.
+- **Transformation**: score and label vectors become 95 percent intervals and paired test statistics.
+- **Research role**: supplies the inference the paper omits: it reports point estimates only, so differences such as 0.0023 in Home Credit ROC-AUC cannot otherwise be judged.
+- **Equations**: the DeLong statistic and the exact McNemar p-value on the discordant counts $b$ and $c$:
+
+$$
+z=\frac{\hat{A}_a-\hat{A}_b}{\sqrt{\widehat{\mathrm{Var}}(\hat{A}_a-\hat{A}_b)}},\qquad p=\min\left(1,2F_{\mathrm{Bin}}\left(\min(b,c);b+c,\tfrac{1}{2}\right)\right).
+$$
+
+- **Implementation distinction**: DeLong uses midrank tie-splitting so that its AUC equals the metric layer's ROC-AUC exactly; $b+c=0$ is flagged as identical predictions.
+
+### Task 22 — `compute_trust_scores_task_22`
+
+- **Inputs**: `df` (with the persisted `C_i`), `dataset_name`, `config`, `deviation_register_path`, `identity_present` and `alternate_uncertainty` (optional).
+- **Process**: Step 1 computes the trust vector under weights $(1,0,0,0)$ and records the mandated register row; Step 2 computes the uncertainty; a re-read of `C_i` confirms $U_i=1-C_i$; Step 3 reports the distribution and, on IEEE-CIS, the correlation with `identity_present`.
+- **Outputs**: `trust`, `uncertainty` (float64 vectors) and `report`.
+- **Transformation**: a completeness column becomes the trust and uncertainty signals of the TFD layer.
+- **Research role**: implements (2) to (4): "the experimental implementation converts the trust score into a complementary uncertainty signal".
+- **Equations**: the trust score, its simplex and the uncertainty:
+
+$$
+T(x_i)=w_1C_i+w_2Q_i+w_3I_i+w_4P_i,\qquad \sum_{j=1}^{4}w_j=1,\qquad (w_1,w_2,w_3,w_4)=(1,0,0,0),\qquad U(x_i)=1-T(x_i).
+$$
+
+- **Implementation distinction**: $Q_i$, $I_i$ and $P_i$ are zeroed because the paper defines none of them operationally; the IEEE-CIS correlation exposes that $U$ is largely the identity-coverage indicator.
+
+### Task 23 — `run_task_23`
+
+- **Inputs**: `credit_probabilities` (Home Credit XGBoost test scores), `fraud_probabilities` (IEEE-CIS XGBoost test scores), `partition_hashes`, `best_iterations`, `config`, `deviation_register_path`, `environment_manifest` (optional).
+- **Process**: registers the credit signal for Home Credit and the fraud signal for IEEE-CIS from the attested best-iteration models; voids the behavioural signal and records the register row; assembles and checks the nested registry of the three signals.
+- **Outputs**: the signal registry per dataset with `R_C`, `R_F`, `R_B`, the counts and the attestations.
+- **Transformation**: two probability vectors become the three component signals of (8).
+- **Research role**: implements (5) to (7), the credit, fraud and behavioural agents, and the paper's rule that "Credit-risk signals dominate the Home Credit implementation, whereas fraud-risk signals constitute the primary predictive component in the IEEE-CIS implementation".
+- **Equations**: the component assignment per dataset:
+
+$$
+\mathrm{HC}:\ R_C=\hat{p}_{\mathrm{XGB}},\ R_F=0;\qquad \mathrm{IEEE}:\ R_F=\hat{p}_{\mathrm{XGB}},\ R_C=0;\qquad R_B=0,\ \gamma=0.
+$$
+
+- **Implementation distinction**: $R_B$ is voided because the paper's behavioural agent "combined predictive risk with data uncertainty", which is the fusion operator itself, not a separate signal.
+
+### Task 24 — `run_task_24`
+
+- **Inputs**: `config`, `signals_by_dataset` (`R_C`, `R_F`, `R_B`, `U`, attestation per dataset), `decision_log_path`, `deviation_register_path`, `validation_report_path`, `output_dir`.
+- **Process**: validates the Equation (8) block and the three governance files, asserts the pre-registered $\delta$ row; per dataset resolves the task-contingent weights, fuses the signals in fixed term order, asserts boundedness, and writes the attestation.
+- **Outputs**: per dataset the fused vector `R_O`, the bound weights and the attestation path.
+- **Transformation**: four bounded signals become one fused score in [0, 1].
+- **Research role**: implements (8): "the proposed framework combines credit risk, fraud risk, behavioral intelligence, and trusted financial data through a weighted aggregation process".
+- **Equations**: the fusion with $\delta=0.10$ and the live weight $1-\delta$:
+
+$$
+R_O=\alpha R_C+\beta R_F+\gamma R_B+\delta U,\qquad \alpha+\beta+\gamma+\delta=1,\qquad (\alpha,\beta)=\begin{cases}(0.90,0), & \mathrm{HC}\cr(0,0.90), & \mathrm{IEEE}\end{cases}
+$$
+
+- **Implementation distinction**: non-negative weights and inputs in [0, 1] are asserted, because (8) alone does not guarantee $R_O\in[0,1]$ and the paper states neither condition.
+
+### Task 25 — `run_threshold_recovery_task_25`
+
+- **Inputs**: `scores_by_dataset` (fixed and adaptive fused scores), `config`, `operating_points` (published recall and precision), `context`, `output_dir`, `decision_log_path`, `arm_label` (the last four optional).
+- **Process**: recovers the operative first threshold and decline boundary by quantile inversion, asserts $\theta_1\lt\theta_2$, recovers the non-operative adaptive anchors, registers the Home Credit stand-in row and writes `threshold_recovery.json`.
+- **Outputs**: the threshold pairs, their derivation chains and anchors per dataset.
+- **Transformation**: a fused score vector and a published operating point become two numerical thresholds.
+- **Research role**: recovers the "institution-specific decision thresholds" of (9), which the paper never reports.
+- **Equations**: quantile inversion at the configured levels:
+
+$$
+\theta_k=Q_{q_k}(R_O),\qquad q_1^{\mathrm{IEEE}}=0.81255,\ q_2^{\mathrm{IEEE}}=0.94920,\ q_1^{\mathrm{HC}}=0.87610,\ q_2^{\mathrm{HC}}=0.95.
+$$
+
+- **Implementation distinction**: the Home Credit $\theta_2$ is a declared stand-in (the 0.95 quantile), because no published figure identifies it; the IEEE-CIS decline level is chart-recovered from Fig. 8 within 5 percent.
+
+### Task 26 — `run_fixed_policy_evaluation_task_26`
+
+- **Inputs**: `R_O`, `y_true`, `theta_1`, `theta_2`, `dataset_name`, `config`, `deviation_register_path`.
+- **Process**: applies the left-closed three-state rule, registers the pooled (Review plus Decline) and Decline-only vectors with the register row, computes the eight metrics through Task 20, and compares them and the decision counts with the verification targets.
+- **Outputs**: decisions and counts, the pooled and Decline-only vectors, the eight metrics, the supplementary Decline-only precision and the target comparison.
+- **Transformation**: a fused score becomes three decision states and one binary intervention flag.
+- **Research role**: implements (9) and the evaluation rule: "For binary evaluation, Review and Decline were treated as positive risk interventions".
+- **Equations**: the pooled flag that the metrics score:
+
+$$
+\hat{y}_i=\mathbb{1}\left[R_O(x_i)\geq\theta_1\right]=\mathbb{1}\left[D(x_i)\neq\mathrm{Approve}\right].
+$$
+
+- **Implementation distinction**: the register row is appended before the comparison, so the pooling convention is on record even when a target proves out of tolerance.
+
+### Task 27 — `run_task_27`
+
+- **Inputs**: `r_o`, `u`, `y_true`, `config`, `theta_1`, `theta_2`, `threshold_provenance`, `decision_log_path`, `fixed_scores` and `environment` (optional).
+- **Process**: binds the pre-registered $\lambda=0.15$ and its grid in the Decision Log; rescores the fused vector with the uncertainty penalty and clipping; evaluates the rescored scores against the unchanged thresholds through the fixed-policy evaluator; requires the rank metrics to differ from the fixed policy.
+- **Outputs**: the rescored vector, the clip count, the adaptive decisions and metrics, and the lambda binding.
+- **Transformation**: the Home Credit fused score is shifted upwards in proportion to uncertainty, which changes record ranking.
+- **Research role**: implements the Home Credit reading of the "Adaptive TFD Framework", which "dynamically adjusted intervention thresholds according to record-level data uncertainty, increasing sensitivity when decisions were supported by lower-trust data".
+- **Equations**: Mechanism B, a score penalty:
+
+$$
+\tilde{R}_O(x_i)=\mathrm{clip}\left(R_O(x_i)+\lambda U(x_i),0,1\right),\qquad \lambda=0.15.
+$$
+
+- **Implementation distinction**: because the published Home Credit adaptive ROC-AUC differs from the fixed one, the mechanism must change the score, not the thresholds; $\lambda$ is never folded into $\theta_k$.
+
+### Task 28 — `run_task_28`
+
+- **Inputs**: `r_o`, `uncertainty`, `y_true`, `theta_1_base`, `theta_2_base`, `config`, `environment`, `decision_log_path`.
+- **Process**: resolves the pre-registered $\kappa=0.20$; computes per-record thresholds; applies (9) record by record; if the flagged share misses its band, searches the registered grid in decision space and records the calibrated value; computes metrics on the unchanged fused score.
+- **Outputs**: per-record thresholds, decisions and counts, the eight metrics, the flagged share, the resolved $\kappa$ and the Decision Log rows.
+- **Transformation**: base thresholds become record-specific thresholds; the fused score itself is not modified.
+- **Research role**: implements the IEEE-CIS reading of the adaptive policy, in which the thresholds respond to uncertainty and the published adaptive ROC-AUC equals the fixed one.
+- **Equations**: Mechanism A, a threshold rescale:
+
+$$
+\theta_{k}^{(i)}=\mathrm{clip}\left(\theta_{k}^{0}\left(1-\kappa U(x_i)\right),0,1\right),\qquad k\in\lbrace 1,2\rbrace,\qquad \kappa=0.20.
+$$
+
+- **Implementation distinction**: the ordering $\theta_{1}^{(i)}\lt\theta_{2}^{(i)}$ is asserted per record; this $\kappa$ is kept strictly apart from the identity coverage $\kappa_{\mathrm{cov}}=0.24425$.
+
+### Task 29 — `run_task_29`
+
+- **Inputs**: `fixed_rows`, `adaptive_rows`, `uncertainty_home_credit`, `config`, `output_dir`.
+- **Process**: recomputes the rank metrics of both policies on both datasets from their registered score vectors; verifies IEEE-CIS rank invariance under Mechanism A; verifies the Home Credit rank difference under Mechanism B; writes `rank_invariance_report.json`.
+- **Outputs**: the rank metrics, the two verdicts with their tolerances and mechanism tokens, and the report.
+- **Transformation**: four registered score vectors become a verified structural finding.
+- **Research role**: tests a structural implication of Table 6 and Fig. 6: the published IEEE-CIS ROC-AUC is identical for both policies, the Home Credit one is not, so the two datasets must use different adaptive mechanisms.
+- **Equations**: the two assertions:
+
+$$
+\mathrm{IEEE}:\ \lvert\Delta\mathrm{AUC}\rvert\lt 10^{-4},\ \lvert\Delta\mathrm{PRAUC}\rvert\lt 10^{-4};\qquad \mathrm{HC}:\ \lvert\Delta\mathrm{AUC}\rvert\gt 10^{-3},\ \lvert\Delta\mathrm{AP}\rvert\gt 10^{-3}.
+$$
+
+- **Implementation distinction**: a failure halts the study (Task 35 treats this stage as a hard gate); the returned provenance is derived from the callables actually executed.
+
+### Task 30 — `run_probability_calibration_task_30`
+
+- **Inputs**: keyword `dataset_name`, `fused_train`, `fused_test`, `y_train`, `y_test`, `raw_proba_test`, `threshold_sets`, `config`, `output_dir`, `environment_context`.
+- **Process**: fits a Platt map on the training fused score; applies it to the test fused score; scores the raw engine probability, the fused score and the calibrated score with Brier, the Murphy decomposition and a 15-bin ECE; reinterprets the thresholds under the fitted map; writes `calibration_report.json`.
+- **Outputs**: the Platt coefficients, the three diagnostic panels with reliability data, and the calibrated threshold interpretation.
+- **Transformation**: a fused score, which is not a probability, is mapped to a calibrated probability for comparison only.
+- **Research role**: an addition the paper lacks; it makes "conservative treatment" of low-trust records interpretable in probability terms.
+- **Equations**: the Platt map on the clipped logit and the calibration error over bins $\mathcal{B}_b$:
+
+$$
+\hat{\pi}_i=\sigma\left(a\log\frac{R_{O,i}}{1-R_{O,i}}+b\right),\qquad \mathrm{ECE}=\sum_{b}\frac{\lvert\mathcal{B}_b\rvert}{N}\left\lvert\bar{y}_b-\bar{p}_b\right\rvert.
+$$
+
+- **Implementation distinction**: fitting uses training rows only; scores are clipped to $[10^{-6},1-10^{-6}]$ and the clip counts are logged.
+
+### Task 31 — `run_task_31`
+
+- **Inputs**: `model` (Home Credit XGBoost), `X_train_U`, `X_test_U`, `train_row_index`, `test_row_index`, `feature_names`, `config`, `output_dir`, `decision_log_path`, `batch_size`, `aggregation_subsample_size`, `environment_context`, `target_top_5`, `target_top_20`.
+- **Process**: fits an interventional `TreeExplainer` on a seeded 1,000-row training background; attributes the test partition in batches and checks the efficiency identity on sampled rows; ranks features by mean absolute attribution and scores the overlap with Fig. 9.
+- **Outputs**: the explainer, the attribution matrix, the global ranking, both overlap verdicts and the run manifest.
+- **Transformation**: a fitted model and a matrix become per-record, per-feature attributions and a top-20 ranking.
+- **Research role**: implements "Global SHAP analysis identified the features with the greatest influence on risk predictions".
+- **Equations**: the efficiency identity in margin space and the global importance:
+
+$$
+f_{\mathrm{margin}}(\mathbf{x}_i)=\mathbb{E}\left[f(X)\right]+\sum_{j=1}^{p}\phi_{ij},\qquad I_j=\frac{1}{n}\sum_{i=1}^{n}\lvert\phi_{ij}\rvert.
+$$
+
+- **Implementation distinction**: success requires at least 4 of the 5 published top features and 12 of the published top 20; a miss is diagnosed against the `DAYS_EMPLOYED` sentinel and the median imputer.
+
+### Task 32 — `run_task_32`
+
+- **Inputs**: `context` (attributions, base value, feature values, labels, fused scores, decisions, margins, names, engine probability, uncertainty, environment, dataset), `config`.
+- **Process**: selects one case per confusion cell (closest to the cell's median fused score); decomposes each case's fused score into its additive components; emits the top-3 adverse-action reason codes for every Decline record.
+- **Outputs**: `case_selection`, `decision_decomposition`, `reason_codes` and provenance.
+- **Transformation**: attributions and fused scores become local explanations and reason codes.
+- **Research role**: implements "local explanations were generated for representative True Positive, True Negative, False Positive, and False Negative cases" and "Decision-level explanations were further used to examine the relative contributions of predictive risk, behavioral intelligence, and data-trust signals".
+- **Equations**: the exact decomposition (within $10^{-12}$) that separates "risky" from "unverifiable":
+
+$$
+R_O(x_i)=\underbrace{\alpha R_C(x_i)}_{\mathrm{predictive}}+\underbrace{\gamma R_B(x_i)}_{=0}+\underbrace{\delta U(x_i)}_{\mathrm{data\ trust}}.
+$$
+
+- **Implementation distinction**: reason codes rank the largest positive attributions, because positive values push default risk towards Decline.
+
+### Task 33 — `run_fairness_analysis_task_33`
+
+- **Inputs**: `fixed_results`, `adaptive_results`, `hc_raw_test`, `reason_codes`, `shap_matrix`, `feature_names`, `config`, `test_indices` and `deviation_register_path` (optional).
+- **Process**: selects the held-out raw rows; computes decision-state rates by group for `CODE_GENDER`, `NAME_FAMILY_STATUS`, age decile and `NAME_EDUCATION_TYPE` under both policies; correlates protected indicators with proxy attributions; audits every Decline record's top-3 reason codes for protected features.
+- **Outputs**: the four-fifths tables, the flagged proxy pairs and the reason-code census with its register entry.
+- **Transformation**: decisions and attributions become group rates, correlations and a violation census.
+- **Research role**: supplies the fairness evidence the paper's governance claims need but do not include.
+- **Equations**: the four-fifths ratio on Decline rates and the proxy flag:
+
+$$
+\rho_{\mathrm{4/5}}=\frac{\min_{g}P(D=\mathrm{Decline}\mid g)}{\max_{g}P(D=\mathrm{Decline}\mid g)}\lt 0.80\ \Rightarrow\ \mathrm{flag},\qquad \lvert r\rvert\gt 0.30\ \Rightarrow\ \mathrm{flag}.
+$$
+
+- **Implementation distinction**: groups below the minimum size have their ratio suppressed with a note; correlations are reported as associations only.
+
+### Task 34 — `run_verification_harness_task_34`
+
+- **Inputs**: keyword `context` (frames, fixed policy, feature names, partition digests and anchor, boundedness, thresholds), `config`, `output_dir`.
+- **Process**: runs the structural families (shapes, class weights, MCC reconstruction), the invariant families (feature names, partition identity, boundedness, threshold ordering) and the negative-finding audit of language-model components; checks family counts and order; writes both reports.
+- **Outputs**: `verification_report`, `llm_audit_report`, the two report paths and `family_order`.
+- **Transformation**: the run context becomes one pass/fail report per assertion family.
+- **Research role**: replaces the replication package the paper does not supply, and records the finding that the paper's agents are deterministic functions with no messaging protocol.
+- **Equations**: the MCC reconstruction from the published IEEE-CIS precision and recall:
+
+$$
+TP=R\cdot n_{\mathrm{pos}},\qquad \mathrm{flagged}=\frac{TP}{P},\qquad \lvert TP-3{,}726\rvert\leq 1,\qquad \lvert\mathrm{MCC}-0.34857\rvert\lt 10^{-4}.
+$$
+
+- **Implementation distinction**: the audit report is placed first in the verification report; any failing family raises before the reports are returned.
+
+### Task 35 — `reproduce_study_task_35`
+
+- **Inputs**: `hc_raw`, `ieee_tx_raw`, `ieee_id_raw`, `tfd_study_config`, `output_dir`, keyword `stage_provider` (optional).
+- **Process**: the top-level, end-to-end orchestrator of the study. It validates the frames and configuration; runs two passes, each with its own run directory, preflight and the frozen stage catalogue in the order of `stage_execution_sequence_task_35` over each stage's dataset scope; compares the two results; writes a run manifest per pass.
+- **Outputs**: the twelve-key study result: `table5`, `table6`, `fig5_legend`, `fig6_legend`, `fig7_bars`, `fig8_counts`, `fig9_ranking`, `fairness_report`, `calibration_report`, `verification_report`, `decision_log`, `deviation_register`.
+- **Transformation**: three raw frames become the complete, verified study result.
+- **Research role**: implements the whole "experimental pipeline", which "comprised exploratory data analysis, data preprocessing, baseline model development, TFD framework implementation, adaptive decision orchestration, and explainability analysis".
+- **Equations**: the double-run determinism check over all paired numerical leaves $v$:
+
+$$
+\max_{v}\left\lvert v^{(1)}-v^{(2)}\right\rvert\leq\varepsilon_{\mathrm{det}}.
+$$
+
+- **Implementation distinction**: pure composition: no metric is computed, no generator re-seeded, and no result emitted on a halt; `reproduce_study_cached_task_35` is the cached variant used by Task 36.
+
+### Task 36 — `run_task_36`
+
+- **Inputs**: `hc_raw`, `ieee_tx_raw`, `ieee_id_raw`, `base_config`, `output_dir`, `cached_primary` and `study_callable` (optional).
+- **Process**: builds the one-at-a-time manifest of the 14 sensitivity arms, tagging each as post-prediction-only or refit-required; runs execution zero (the primary) and every arm through the study callable with deep-copied configuration overrides; tabulates the ledger and the four diagnostic verdicts.
+- **Outputs**: the arm manifest, `ledger`, `findings`, `executions` and `primary`.
+- **Transformation**: one configuration becomes a family of runs, one per arm value, and a variation table.
+- **Research role**: supplies the sensitivity analysis the paper omits for its unreported choices: $\delta$, $\lambda$, $\kappa$, the MLP undersampling ratio, imputation, depth and width, seeds and the test fraction.
+- **Equations**: the per-arm total variation of each reported quantity $m$:
+
+$$
+\Delta_{\mathrm{arm}}(m)=\max_{v\in\mathrm{arm}}m(v)-\min_{v\in\mathrm{arm}}m(v).
+$$
+
+- **Implementation distinction**: post-prediction-only arms reuse the primary's registered predictions, recorded as a lossless optimisation; overrides are asserted to touch only their target paths.
+
+### Task 37 — `reconcile_verification_targets_task_37`
+
+- **Inputs**: `study_result`, `sensitivity_ledger`, `config`.
+- **Process**: compares every key of `verification_targets` with the reproduced value under that key's tolerance; emits the reproduction ledger, joining out-of-tolerance rows to the Decision Log and the sensitivity variation; emits the R2 fidelity verdict.
+- **Outputs**: the four-key reconciliation section, with the comparison, the `ledger`, the verdict and the `tally`.
+- **Transformation**: reproduced values and published figures become a classified ledger in which missing outputs are marked `UNRESOLVED` with their owning stage.
+- **Research role**: tests the reproduction against Tables 5 and 6 and Figs. 5 to 9, for example "Adaptive TFD achieved recall values of 0.6234 and 0.9366".
+- **Equations**: the classification of each quantity $q$:
+
+$$
+\mathrm{within}(q)=\mathbb{1}\left[\left\lvert\hat{q}-q^{\mathrm{paper}}\right\rvert\leq\tau_q\right].
+$$
+
+- **Implementation distinction**: a run that resolves no target is rejected; divergences are named against pre-registered parameters, never hidden.
+
+### Task 38 — `emit_reporting_artefacts_task_38`
+
+- **Inputs**: `study_result`, `reconciliation`, `config`, `output_dir`.
+- **Process**: completes both governance registers in memory (backfilling every absent-tagged parameter and every standing deviation), asserts the tallies, assembles the model card, fairness pointer, three structural caveats and the non-claims statement, exports both registers as UTF-8 CSV and writes the model card atomically.
+- **Outputs**: a new study-result mapping with the reporting section, whose head slot holds the non-claims statement.
+- **Transformation**: the study result and the ledger become the publishable reporting artefacts.
+- **Research role**: implements the documentation that the study's trustworthiness claims require: provenance, metrics with intervals, caveats and explicit non-claims.
+- **Equations**: the register completeness conditions at close:
+
+$$
+\lvert\mathrm{DeviationRegister}\rvert\geq 14,\qquad \lbrace\text{absent-tagged parameters}\rbrace\subseteq\lbrace\text{Decision Log parameters}\rbrace.
+$$
+
+- **Implementation distinction**: the three caveats are stated in the card: the identity coverage is unobserved by $T$, $R_B$ is uninstantiated, and the adaptive mechanism is indeterminate from the paper.
