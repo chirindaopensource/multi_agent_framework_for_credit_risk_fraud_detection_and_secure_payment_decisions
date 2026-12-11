@@ -1,0 +1,722 @@
+# ==============================================================================#
+#
+#  Study Configuration: Trusted Financial Data for Agentic Commerce, a
+#  Multi-Agent Framework for Credit Risk, Fraud Detection, and Secure
+#  Payment Decisions
+#
+#  This file holds every study parameter consumed by the top-level
+#  orchestrator `reproduce_study_task_35`: the TFD_STUDY_CONFIG dictionary
+#  of the notebook, converted leaf for leaf. It governs the protocol-faithful
+#  (fidelity R2) reconstruction of the trust-gated decision layer presented
+#  by Ogunsusi, Mezue, Ogunsusi and Phillips (2026): completeness-based data
+#  trust, the fusion operator R_O, the three-state Approve/Review/Decline
+#  policy and its two adaptive mechanisms, the five baselines, inference,
+#  calibration, SHAP explainability, fairness and verification.
+#
+#  Provenance tags on each value:
+#  • R Reported, I Implied, X Recoverable from published outputs
+#  • A Absent (pre-registered primary value, logged in decision_log.csv)
+#  • E Excluded by the paper, N Not applicable to this study
+#  • [UNSPECIFIED IN MANUSCRIPT] marks an A-tagged substitution
+#
+#  Sections:
+#  • 0X00 meta and provenance, 0X01 raw input schemas, 0X02 arithmetic
+#  • 0X03 partitions to 0X06 imbalance, architectures and engines
+#  • equation, adaptive-mechanism, evaluation and calibration parameters
+#  • explainability, inference, sensitivity matrix, verification harness
+#  • verification targets, governance templates, LLM negative finding
+#  • 0X14 compute and reproducibility
+#
+#  Paper Reference:
+#  Ogunsusi, K. L., Mezue, M. N., Ogunsusi, K. B., & Phillips, A. P. (2026).
+#  Trusted Financial Data for Agentic Commerce: A Multi-Agent Framework for
+#  Credit Risk, Fraud Detection, and Secure Payment Decisions. arXiv preprint
+#  arXiv:2611.18651. https://arxiv.org/abs/2611.18651
+#
+#  Author: CS Chirinda
+#  License: MIT
+#  Version: 1.0.0
+#
+# ==============================================================================#
+
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X00  META AND PROVENANCE
+# -------------------------------------------------------------------------------------------------------------------------------
+"meta":
+  "title": "Trusted financial data for agentic commerce: A multi-agent framework for credit risk, fraud detection, and secure payment decisions"
+  "authors": ["Kayode Lateef Ogunsusi", "Mary Nwaife Mezue", "Kazeem Busayo Ogunsusi", "Adeniyi Paul Phillips"]
+  "venue": "World Journal of Advanced Research and Reviews, 2026, 31(01), 1317–1331"  # R
+  "doi": "10.30574/wjarr.2026.31.1.1935"  # R
+  "eissn": "2581-9615"  # R
+  "arxiv": "arXiv:2611.18651v1 [q-fin.RM] 16 Oct 2026"  # R
+  "publication_history":
+    "received": "2026-06-13"
+    "revised": "2026-07-19"
+    "accepted": "2026-07-22"  # R
+  "reproduction_fidelity_target": "R2_protocol_faithful_reconstruction"  # [UNSPECIFIED IN MANUSCRIPT: the paper makes no fidelity claim; R2 declared because 79/168 params are A-tagged]
+"provenance_legend":
+  "R": "REPORTED — stated verbatim or unambiguously in the paper"
+  "I": "IMPLIED — entailed by arithmetic or a stated constraint"
+  "X": "RECOVERABLE — invertible from published outputs"
+  "A": "ABSENT — the paper does not state it; reproduction supplies and discloses"
+  "E": "EXCLUDED — paper states the parameter is NOT used"
+  "N": "NOT APPLICABLE — the construct does not exist"
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X01  RAW INPUT SCHEMAS (block-level; full per-column docs are in inputs i–iii)
+# -------------------------------------------------------------------------------------------------------------------------------
+"raw_input_schemas":
+  "hc_raw":
+    "_shape": [307511, 122]  # R (Table 4)
+    "_key": "SK_ID_CURR"  # I
+    "_label": "TARGET"  # I
+    "_predictive_dimensionality": 120  # I (122 − 2)
+    "_dtype_partition":
+      "numeric": 72  # I
+      "categorical_object": 16  # I
+      "binary_flag_int64": 32  # I (6 contact + 20 doc + 6 region-mismatch)
+    # [REVISED]
+    # [REVISED]
+    # [REVISED]
+    "_reproduction_added_columns": ["DAYS_EMPLOYED_IS_SENTINEL", "MISSING_COUNT_iT", "C_i"]
+  "ieee_tx_raw":
+    "_shape": [590540, 394]  # R (Table 4)
+    "_key": "TransactionID"  # I
+    "_label": "isFraud"  # I
+    "_canonical_epoch": "undisclosed"  # [UNSPECIFIED IN MANUSCRIPT: epoch origin for TransactionDT is not stated; but TransactionDT is never used by the paper (§8 lists drift as future work), so epoch is irrelevant to reproduction]
+    "_block_census":
+      "scalars_and_context": 5
+      "card_block": 6
+      "address_block": 2
+      "distance_block": 2
+      "email_block": 2
+      "counting_block_C": 14
+      "timedelta_block_D": 15
+      "match_block_M": 9
+      "vesta_block_V": 339
+      "total": 394  # R verification: 5+6+2+2+2+14+15+9+339 = 394
+    "_trichotomy_columns_M1_M9": true  # I (T/F/NaN where NaN = not-applicable)
+    "_reproduction_added_columns": ["MISSING_COUNT_iT", "C_i"]  # [REVISED]
+  "ieee_id_raw":
+    "_shape": [144233, 41]  # I
+    "_key": "TransactionID"  # I
+    "_coverage_kappa": 0.24425  # I (144,233 / 590,540)
+    "_dtype_partition":
+      "float64": 23  # I
+      "object": 17
+      "int64": 1
+    "_reproduction_added_columns": ["identity_present"]  # [REVISED]
+"join_contract":
+  "key": "TransactionID"  # R (§6.1)
+  "type": "left_outer_from_ieee_tx_raw"  # I (transaction count 590,540 preserved ⇒ left join)
+  "arithmetic_check": "394 + 41 − 1 = 434"  # R (Table 4)
+  "row_count_post_join": 590540  # R
+  "manufactured_missingness_share": 0.75575  # I (1 − κ; the 75.58% of transactions with no identity row)
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X02  ARITHMETIC FOUNDATION (corrected to 5 s.f. — 0.0004 drift resolved)
+# -------------------------------------------------------------------------------------------------------------------------------
+"arithmetic_foundation":
+  "HOME_CREDIT":
+    "n_total": 307511  # R
+    "n_pos": 24825  # I (0.080729 × 307,511 = 24,816.1; canonical 24,825 adopted)
+    "n_neg": 282686  # I
+    "base_rate": 0.080729  # I → rounds to reported 8.07%
+    "imbalance_w_ratio": 11.3872  # I (282,686 / 24,825 = 11.38720 — CORRECTED from prior 11.3868)
+    "class_weight_w0": 0.543894  # I (n / (2·n_0))
+    "class_weight_w1": 6.193575  # I (n / (2·n_1))
+    "n_predictive": 120  # I (122 − 2)
+  "IEEE_CIS":
+    "n_total": 590540  # R
+    "n_pos": 20663  # R
+    "n_neg": 569877  # R
+    "base_rate": 0.03499  # R
+    "imbalance_w_ratio": 27.5796  # I (569,877 / 20,663 = 27.57963 — CORRECTED from prior 27.5792)
+    "class_weight_w0": 0.518114  # I
+    "class_weight_w1": 14.288714  # I
+    "n_predictive_post_join": 432  # I (434 − 2)
+    "n_predictive_tx_only": 392  # I (394 − 2; not used because the paper joins)
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X03  PARTITION PARAMETERS
+# -------------------------------------------------------------------------------------------------------------------------------
+"partition_params":
+  "test_fraction_pi_test": 0.2  # X (MCC moment-matching: only 0.20 reproduces the reported MCC to 5×10⁻⁵)
+  "stratify_on_label": true  # R (§6.1)
+  "split_type": "random_stratified"  # R (§6.1; not temporal)
+  "random_state_s": 42  # [UNSPECIFIED IN MANUSCRIPT: §6.1 says only "a fixed random state"; 42 pre-registered as primary. Sensitivity arm: {0, 1, 2024, 7}.]
+  "expected_test_sizes":
+    "HOME_CREDIT":
+      "n_test": 61502  # X
+      "n_pos_test": 4965
+    "IEEE_CIS":
+      "n_test": 118108  # X
+      "n_pos_test": 4133
+  "validation_fraction": 0.1  # [UNSPECIFIED IN MANUSCRIPT: early stopping is named but no validation partition is described. 10% carved from TRAIN only is pre-registered.]
+  "validation_random_state": 42  # [UNSPECIFIED IN MANUSCRIPT: pre-registered = master seed]
+  "validation_policy": "hold_out_from_train_only_never_test"  # R-adjacent (necessary for §6.1 leakage discipline)
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X04  PREPROCESSING PARAMETERS
+# -------------------------------------------------------------------------------------------------------------------------------
+"preprocessing_params":
+  "branch_architecture": "ColumnTransformer(numerical, categorical)"  # R (§6.1) + X (Fig. 9 "numerical__" / "categorical__" prefixes)
+  "branch_names_preserved_verbatim": ["numerical", "categorical"]  # X (Fig. 9 prefixes)
+  "numeric_imputer_strategy": "median"  # [UNSPECIFIED IN MANUSCRIPT: §6.1 says only "statistics estimated from the training data." Median pre-registered as primary; sensitivity arm: mean, KNNImputer(k=5), constant −999.]
+  "numeric_imputer_fitted_on": "train_only"  # R (§6.1 explicit leakage claim — overriding the earlier contradictory sentence)
+  "add_missing_indicator_columns": false  # [UNSPECIFIED IN MANUSCRIPT: the paper never states this. False pre-registered as primary — §6.3 treats U as a SEPARATE signal fed to the fusion layer, an interpretation only coherent if f does not already see the miss mask. Sensitivity arm (True) will test whether δU is partially redundant.]
+  "scaling_required_for": ["LogisticRegression", "MLP"]  # I (§6.1 "scaled where required"; trees scale-invariant)
+  "scaler_type": "StandardScaler"  # [UNSPECIFIED IN MANUSCRIPT: "scaling" is stated but not the transform. StandardScaler pre-registered.]
+  "categorical_missing_handling": "own_level"  # [UNSPECIFIED IN MANUSCRIPT: §6.1 says "handled before encoding." Dedicated "MISSING" level pre-registered, consistent with drop=None.]
+  "categorical_encoder": "OneHotEncoder"  # X (forensic: Fig. 9 categorical__ prefixes)
+  "onehot_drop": null  # X (forensic: Fig. 9 shows BOTH categorical__CODE_GENDER_F AND categorical__CODE_GENDER_M ⇒ drop=None)
+  "onehot_sparse_output": false  # [UNSPECIFIED IN MANUSCRIPT: dense required for SHAP; sparse would be converted pre-attribution]
+  "onehot_handle_unknown": "ignore"  # [UNSPECIFIED IN MANUSCRIPT: necessary for held-out partition; standard practice]
+  # ---- HIGH-CARDINALITY HANDLING: reconciles the p-estimate contradiction ----
+  "high_cardinality_handling":
+    "level_threshold": 100  # [UNSPECIFIED IN MANUSCRIPT: no threshold is given. 100 pre-registered.]
+    "encoding_for_high_cardinality_columns": "frequency_encode_single_column"  # [UNSPECIFIED IN MANUSCRIPT: blanket one-hot of card1 (13,553) / DeviceInfo (1,786) is computationally infeasible. Frequency encoding pre-registered.]
+    # I (>100 levels each)
+    # I (versioned strings / high-cardinality composite)
+    "columns_frequency_encoded_IEEE_CIS": ["card1", "card2", "card3", "card5", "addr1", "id_30", "id_31", "id_33", "DeviceInfo"]
+    "columns_frequency_encoded_Home_Credit": ["ORGANIZATION_TYPE"]  # I (~58 levels; retained as one-hot fallback if cardinality ≤ 100)
+    "sensitivity_arm": "exclude_instead_of_frequency_encode"  # [UNSPECIFIED IN MANUSCRIPT: alternate arm to test robustness of SHAP ranking]
+  "special_dtype_handling":
+    "M_block_trichotomy": "treat_as_3_level_categorical"  # I (T / F / NaN where NaN = not-applicable, per §4's stated purpose of M1–M9)
+    "identity_T_F_columns_id35_to_id38": "treat_as_2_level_categorical_no_NaN"  # I (no NaN state, unlike M-block)
+    "identity_versioned_strings": "frequency_encode_pre_parse"  # I (avoids one-hot explosion on id_30/id_31/id_33)
+    "identity_resolution_string_id33": "frequency_encode_pre_parse"  # I
+    "numeric_typed_categoricals": "treat_as_numeric_if_ordinal_freq_encode_if_nominal"  # I (card2, card3, card5, addr1, addr2)
+    "DAYS_EMPLOYED_sentinel": "preserve_in_place_plus_flag"  # [UNSPECIFIED IN MANUSCRIPT: Fig. 9 rank-6 for DAYS_EMPLOYED is consistent with the sentinel being preserved. Primary arm = preserve; sensitivity arm = map to NaN.]
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X05  FEATURE AUDIT AND RETENTION
+# -------------------------------------------------------------------------------------------------------------------------------
+"feature_retention_params":
+  "drop_missing_threshold": 0.95  # [UNSPECIFIED IN MANUSCRIPT: no criterion given. 95% pre-registered.]
+  "drop_near_constant_threshold": 0.999  # [UNSPECIFIED IN MANUSCRIPT]
+  "drop_zero_variance": true  # [UNSPECIFIED IN MANUSCRIPT]
+  "drop_duplicate_columns": true  # [UNSPECIFIED IN MANUSCRIPT]
+  "duplicate_detection_scope": "training_partition_only"  # R-adjacent (leakage discipline)
+  "retained_feature_names": "LOG_AT_RUNTIME"  # [UNSPECIFIED IN MANUSCRIPT: must be printed in full]
+  "dropped_feature_names": "LOG_AT_RUNTIME"  # [UNSPECIFIED IN MANUSCRIPT: must be printed in full]
+  "expected_p_home_credit":
+    "min": 200  # [UNSPECIFIED IN MANUSCRIPT: 72 numeric + ~140 indicators after one-hot of remaining categoricals]
+    "max": 260
+  "expected_p_ieee_cis":
+    "min": 400  # [UNSPECIFIED IN MANUSCRIPT: ~350 numeric + ~150 indicators after freq-encoding of card1/2/3/5, addr1, DeviceInfo, id_30/31/33 and one-hot of remaining low-cardinality — RECONCILES prior config's 300–450 estimate with its own card1=13,553 observation]
+    "max": 650
+  "p_estimate_reconciliation_note": "Prior config estimated 300–450 without acknowledging that drop=None + card1 at 13,553 levels forces p ≫ 10,000. Frequency encoding of high-cardinality columns (per high_cardinality_handling above) is what makes 400–650 feasible."  # [REVISED]
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X06  IMBALANCE HANDLING
+# -------------------------------------------------------------------------------------------------------------------------------
+"imbalance_params":
+  "class_weighting_enabled": true  # R (§6.1)
+  "class_weight_formula": "w_c = n / (2 * n_c)"  # [UNSPECIFIED IN MANUSCRIPT: balanced formula pre-registered]
+  "class_weight_values":
+    "HOME_CREDIT":
+      "w_0": 0.543894  # I (corrected)
+      "w_1": 6.193575
+      "ratio": 11.3872
+    "IEEE_CIS":
+      "w_0": 0.518114  # I (corrected)
+      "w_1": 14.288714
+      "ratio": 27.5796
+  "estimator_weight_mapping":
+    "LogisticRegression": "class_weight='balanced'"  # I
+    "RandomForest": "class_weight='balanced_subsample'"  # I
+    "XGBoost": "scale_pos_weight = n_0/n_1"  # I
+    "LightGBM": "is_unbalance=True"  # I (equivalent to scale_pos_weight for imbalanced binary)
+    "MLP": "sample_weight = (w_0, w_1) in weighted BCE"  # I
+  "scale_pos_weight_xgb_lgbm":
+    "HOME_CREDIT": 11.3872  # I (corrected)
+    "IEEE_CIS": 27.5796  # I (corrected)
+  "undersampling_enabled_for_MLP_only": true  # R (§6.1)
+  "undersampling_ratio_rho": 1.0  # [UNSPECIFIED IN MANUSCRIPT: §6.1 says only "controlled". 1:1 pre-registered as primary. Sensitivity arm: ρ ∈ {2, 4, class-weighted-no-undersampling}.]
+  "undersampling_random_state": 42  # [UNSPECIFIED IN MANUSCRIPT]
+  "smote_enabled": false  # E (§6.1: "No general SMOTE-based oversampling procedure was applied in the final experiments")
+  "any_synthetic_oversampling": false  # R
+  "prior_shift_correction_applied": false  # R (implied by §6.3 silence on correction; the MLP's high recall / low precision signature is the diagnostic)
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X07  NETWORK ARCHITECTURES (N1–N6)
+# -------------------------------------------------------------------------------------------------------------------------------
+"arch_n1_tfd_framework":
+  "topology": "layered hybrid serial-parallel hub-mediated cyclic"  # R (Fig. 2)
+  "n_layers": 5  # R
+  "n_agents": 5  # R (Table 3)
+  "vertex_set":
+    "V0_inputs": 7  # R
+    "V1a_submodules": 3  # R (Validation, Quality, Identity)
+    "V1b_trust_dataset": 1  # R (D_T with T, U)
+    "V2_agents": 5  # R (Credit, Fraud, Behavior, Explain, Orchestrate)
+    "V3_orchestration": 3  # R (Evidence, RiskTrust, PolicyEngine)
+    "V4_decisions": 3  # R (Approve, Review, Decline)
+    "V5_feedback_loop": 1  # R (not executed)
+  "executed_agent_subset": ["CreditRiskAgent", "FraudIntelligenceAgent", "ExplainabilityAgent", "OrchestrationAgent"]  # I (§4 post-Table-3)
+  "unexecuted_nodes": ["IdentityIntelligence", "CollaborationCoordination", "BehavioralIntelligence", "ContinuousFeedbackLoop"]  # R (§4 explicitly defers these)
+  "unspecified_arbitration_rule": true  # A (Collaboration & Coordination Agent's conflict-resolution rule is never given)
+"arch_n2_mlp":
+  "_status": "primarily authored by the reproduction; the paper names 'Multi-Layer Perceptron' and supplies ZERO architectural disclosure"  # R
+  "framework": "pytorch"  # [UNSPECIFIED IN MANUSCRIPT: TF/Keras vs PyTorch is indeterminate. PyTorch pre-registered. Sensitivity arm: TF/Keras.]
+  "input_width_p": "DERIVED_FROM_FEATURE_RETENTION"  # I (see feature_retention_params)
+  "hidden_layers_L": 3  # [UNSPECIFIED IN MANUSCRIPT: 3 pre-registered.]
+  "hidden_widths": [256, 128, 64]  # [UNSPECIFIED IN MANUSCRIPT]
+  "hidden_activation": "gelu"  # [UNSPECIFIED IN MANUSCRIPT: GELU pre-registered; sensitivity arm: ReLU.]
+  "initialisation": "glorot_uniform"  # [UNSPECIFIED IN MANUSCRIPT]
+  "dropout_rate": 0.3  # [UNSPECIFIED IN MANUSCRIPT]
+  "batch_norm": false  # [UNSPECIFIED IN MANUSCRIPT]
+  "weight_decay_l2": 1.0e-05  # [UNSPECIFIED IN MANUSCRIPT]
+  "output_activation": "sigmoid"  # I (continuous risk probability contract, §6.2)
+  "loss": "binary_cross_entropy_with_logits"  # I (numerically stable logit form — required to avoid log(0); not in paper)
+  "optimizer": "adam"  # [UNSPECIFIED IN MANUSCRIPT]
+  "learning_rate": 0.001  # [UNSPECIFIED IN MANUSCRIPT]
+  "lr_schedule": "halve_after_2_epochs_no_improvement"  # [UNSPECIFIED IN MANUSCRIPT]
+  "batch_size":
+    "HOME_CREDIT": 1024  # [UNSPECIFIED IN MANUSCRIPT]
+    "IEEE_CIS": 4096
+  "max_epochs": 100  # [UNSPECIFIED IN MANUSCRIPT]
+  "early_stopping_metric": "val_pr_auc"  # [UNSPECIFIED IN MANUSCRIPT: §6.2 names early stopping but not the metric]
+  "early_stopping_patience": 8  # [UNSPECIFIED IN MANUSCRIPT]
+  "restore_best_weights": true  # [UNSPECIFIED IN MANUSCRIPT]
+  "random_state": 42  # [UNSPECIFIED IN MANUSCRIPT]
+  "gradient_norm_threshold_abort": 1000.0  # [UNSPECIFIED IN MANUSCRIPT: saturation guard not present in paper]
+"arch_n3_gnn":
+  "status": "not_implemented"  # R (absent from §6 entirely)
+  "paper_mentions": ["Table 1 row 5", "§2.2 graph-learning narrative", "§1 'graph learning'"]  # R
+  "operator": null  # A (no φ, ψ, or ⊕ specified — the paper names the architecture without any algorithmic content)
+"arch_n4_random_forest":
+  "type": "bagged parallel tree ensemble"  # R (Table 1)
+  "aggregation": "mean of tree probabilities"  # I
+  "n_estimators": 300  # [UNSPECIFIED IN MANUSCRIPT: §6.2 says "controlled model complexity"; 300 pre-registered as moderate]
+  "max_depth": 20  # [UNSPECIFIED IN MANUSCRIPT]
+  "min_samples_leaf": 5  # [UNSPECIFIED IN MANUSCRIPT]
+  "max_features": "sqrt"  # [UNSPECIFIED IN MANUSCRIPT]
+  "class_weight": "balanced_subsample"  # I
+  "n_jobs": -1  # R (§6.2 "parallel processing")
+  "random_state": 42  # [UNSPECIFIED IN MANUSCRIPT]
+  "requires_scaling": false  # I
+"arch_n5_xgboost":
+  "type": "sequential additive boosted-tree ensemble"  # R (Table 1)
+  "objective": "binary:logistic"  # [UNSPECIFIED IN MANUSCRIPT: standard for binary + probability output]
+  "tree_method": "hist"  # R (§6.2 "histogram-based tree construction")
+  "n_estimators": 2000  # [UNSPECIFIED IN MANUSCRIPT: with early stopping]
+  "learning_rate_eta": 0.05  # [UNSPECIFIED IN MANUSCRIPT]
+  "max_depth": 6  # [UNSPECIFIED IN MANUSCRIPT]
+  "min_child_weight": 1  # [UNSPECIFIED IN MANUSCRIPT]
+  "subsample": 0.8  # [UNSPECIFIED IN MANUSCRIPT]
+  "colsample_bytree": 0.8  # [UNSPECIFIED IN MANUSCRIPT]
+  "reg_lambda": 1.0  # [UNSPECIFIED IN MANUSCRIPT: regularization λ in γT + ½λ‖w‖², per Chen & Guestrin [2]]
+  "reg_alpha": 0.0  # [UNSPECIFIED IN MANUSCRIPT]
+  "gamma": 0.0  # [UNSPECIFIED IN MANUSCRIPT]
+  "scale_pos_weight":
+    "HOME_CREDIT": 11.3872  # I (corrected)
+    "IEEE_CIS": 27.5796
+  "early_stopping_rounds": 50  # [UNSPECIFIED IN MANUSCRIPT]
+  "eval_metric": "auc"  # [UNSPECIFIED IN MANUSCRIPT: "eval_metric" not stated; AUC monitored per Chen & Guestrin canonical practice]
+  "n_jobs": -1  # R (§6.2)
+  "random_state": 42  # [UNSPECIFIED IN MANUSCRIPT]
+  "requires_scaling": false  # I
+"arch_n6_lightgbm":
+  "type": "histogram-based leaf-wise boosted-tree ensemble"  # R (Table 1)
+  "boosting_type": "gbdt"  # [UNSPECIFIED IN MANUSCRIPT: default]
+  "num_leaves": 64  # [UNSPECIFIED IN MANUSCRIPT]
+  "learning_rate": 0.05  # [UNSPECIFIED IN MANUSCRIPT]
+  "max_bin": 255  # [UNSPECIFIED IN MANUSCRIPT]
+  "min_data_in_leaf": 20  # [UNSPECIFIED IN MANUSCRIPT]
+  "feature_fraction": 0.8  # [UNSPECIFIED IN MANUSCRIPT]
+  "bagging_fraction": 0.8  # [UNSPECIFIED IN MANUSCRIPT]
+  "bagging_freq": 1  # [UNSPECIFIED IN MANUSCRIPT]
+  "lambda_l2": 1.0  # [UNSPECIFIED IN MANUSCRIPT]
+  "is_unbalance": true  # I (class weighting as §6.1 requires)
+  "deterministic": true  # [UNSPECIFIED IN MANUSCRIPT: determinism flag required for reproducibility smoke test]
+  "force_col_wise": true  # [UNSPECIFIED IN MANUSCRIPT]
+  "n_estimators": 2000  # [UNSPECIFIED IN MANUSCRIPT: with early stopping]
+  "early_stopping_rounds": 50  # [UNSPECIFIED IN MANUSCRIPT]
+  "n_jobs": -1  # R (§6.2)
+  "random_state": 42  # [UNSPECIFIED IN MANUSCRIPT]
+  "requires_scaling": false  # I
+"selected_underlying_engine":
+  "HOME_CREDIT": "xgboost"  # R/X (Fig. 9 caption; §6.3 "strongest-performing")
+  "IEEE_CIS": "xgboost"  # R (§6.3 explicit — PR-AUC / F1 / MCC)
+  "selection_rule_mismatch_note": "The paper's stated IEEE-CIS rule is argmax on PR-AUC/F1/MCC — satisfied by XGBoost in Table 5. But the Home Credit rule is unstated; XGBoost has the best ROC-AUC (0.7607) but LightGBM has the best AP (0.2522). Under the paper's own primary metric hierarchy, LightGBM would be chosen. XGBoost is the pre-registered selection to match the Fig. 9 attribution model."  # [UNSPECIFIED IN MANUSCRIPT: Home Credit selection criterion]
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X08  EQUATION PARAMETERS
+# -------------------------------------------------------------------------------------------------------------------------------
+"equation_params":
+  "eq1":
+    "symbol": "D_T = {x_1, ..., x_n}"
+    "n":
+      "HOME_CREDIT": 307511  # R
+      "IEEE_CIS": 590540
+    "retention_constraint": "RETAIN_LOW_TRUST_RECORDS_DO_NOT_FILTER"  # R (§5)
+  "eq2":
+    "symbol": "T(x_i) = w_1 C_i + w_2 Q_i + w_3 I_i + w_4 P_i"
+    "w_1_completeness": 1.0  # [UNSPECIFIED IN MANUSCRIPT: §6.3 states trust was "estimated... from data completeness" — the only reading consistent with the paper FORCES w_1=1]
+    "w_2_quality": 0.0  # I (Q_i uncomputable on public extracts; no formula exists)
+    "w_3_identity": 0.0  # I (Identity Intelligence explicitly deferred in §4)
+    "w_4_provenance": 0.0  # I (no lineage metadata in Kaggle extracts — P_i structurally unobtainable)
+    "C_i_primary_convention": "convention_a"  # [UNSPECIFIED IN MANUSCRIPT: three non-equivalent candidates exist. Convention (a) — 1 − (#NaN/m) — pre-registered because Eq. (2) is written at record level]
+    "C_i_alternatives":
+      "convention_a": "1 - sum_j(1[x_ij is null]) / p_0"  # implies record-local normalisation by raw feature count
+      "convention_b": "1 - sum_j(1[x_ij is null]) / p"  # implies post-encoding normalisation by expanded width
+      "convention_c": "block_mean_of_completeness"  # implies per-family aggregation then averaging
+    "Q_i": "uncomputable"  # I
+    "I_i": "uncomputable"  # I
+    "P_i": "uncomputable"  # I
+  "eq3":
+    "symbol": "Σ_{j=1..4} w_j = 1"
+    "simplex_convention": "convex_combination"  # R
+  "eq4":
+    "symbol": "U(x_i) = 1 − T(x_i)"
+    "effective_form": "U = 1 − C_i"  # I (since w_1=1, others 0)
+    "collinearity_expected_IEEE_CIS": true  # I (U near-collinear with identity_present when add_missing_indicators=False)
+  "eq5":
+    "symbol": "R_C(x_i) = f_C(D_T)"
+    "f_C": "xgboost"  # X (Fig. 9 caption)
+  "eq6":
+    "symbol": "R_F(x_i) = f_F(D_T)"
+    "f_F": "xgboost"  # R (§6.3)
+  "eq7":
+    "symbol": "R_B(x_i) = f_B(D_T)"
+    "f_B": "NOT_ESTIMATED"  # I (§6.3 redefines the Behavioral Agent as the fusion operator; Eq. (7) is voided)
+    "gamma": 0.0  # I (follows from f_B voided)
+  "eq8":
+    "symbol": "R_O = α R_C + β R_F + γ R_B + δ U"
+    "gamma": 0.0  # I (see eq7)
+    "delta_primary": 0.1  # [UNSPECIFIED IN MANUSCRIPT: THE most consequential unreported parameter. δ=0.10 pre-registered as mid-range anchor. Sensitivity grid: {0.00, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.50}.]
+    "delta_grid": [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.5]  # [UNSPECIFIED IN MANUSCRIPT: sensitivity range]
+    "task_contingency":
+      "HOME_CREDIT":
+        "alpha": "1 − δ"  # R (§5.4 final sentences)
+        "beta": 0.0
+        "gamma": 0.0
+      "IEEE_CIS":
+        "alpha": 0.0  # R
+        "beta": "1 − δ"
+        "gamma": 0.0
+    "delta_selection_rule": "validation_fold_grid_search_when_not_pre_registered"  # [UNSPECIFIED IN MANUSCRIPT]
+  "eq8_unnumbered":
+    "symbol": "α + β + γ + δ = 1"
+    "identification_note": "Because R_O enters Eq. (9) only via threshold comparisons, the system is invariant to (α, β, γ, δ, θ_1, θ_2) ↦ c·(…) for any c>0. The identifiable family is (α/δ, β/δ, γ/δ, θ_1, θ_2) — four parameters, none reported. The simplex constraint is presentational only."  # I
+  "eq9":
+    "symbol": "Approach: Approve | Review | Decline"
+    "theta_1_quantile_primary":
+      "IEEE_CIS_fixed": 0.81255  # X (recovered: 1 − 0.18745 flagged share)
+      "IEEE_CIS_adaptive": 0.73047  # X (1 − 0.26953)
+      "HOME_CREDIT_fixed": 0.8761  # X (1 − 0.12390, computed from precision/recall)
+      "HOME_CREDIT_adaptive": 0.72043  # X (1 − 0.27957)
+    "theta_2_quantile_primary":
+      "IEEE_CIS_fixed": 0.9492  # X (1 − 0.05080, from Fig. 8 decline share)
+      "IEEE_CIS_adaptive": 0.9238  # X (1 − 0.07620)
+      "HOME_CREDIT_fixed": null  # [UNSPECIFIED IN MANUSCRIPT: no HC decision distribution is published; per-record θ_2 unrecoverable. Pre-registered θ_2 = Q_0.95(R_O) as placeholder.]
+      "HOME_CREDIT_adaptive": null  # [UNSPECIFIED IN MANUSCRIPT: same]
+    "theta_ordering_constraint": "θ_1 < θ_2"  # R
+    "boundary_convention": "left_closed_at_theta_1"  # I (Eq. 9 uses ≤ at left of second branch)
+    "theta_2_home_credit_placeholder": 0.95  # [UNSPECIFIED IN MANUSCRIPT: placeholder quantile for Home Credit's unreported decline boundary]
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X09  ADAPTIVE MECHANISM
+# -------------------------------------------------------------------------------------------------------------------------------
+"adaptive_mechanism":
+  "_finding": "The paper never writes θ_k(U). §5.5 is TITLED 'Adaptive Payment Decision Rule' but contains only the fixed rule. Two mechanisms are consistent with the reported evidence, and the evidence DIFFERS between datasets — proving the two case studies used DIFFERENT adaptive mechanisms under one narrative."  # [REVISED]
+  "HOME_CREDIT_mechanism": "B_score_penalty"  # [UNSPECIFIED IN MANUSCRIPT: HC AP changed (0.2318→0.2468) and ROC-AUC changed (0.7540→0.7584), implying R_O itself was reweighted. Mechanism B]
+  "HOME_CREDIT_equation": "R̃_O(x_i) = R_O(x_i) + λ · U(x_i)"  # I (evidence-driven)
+  "HOME_CREDIT_lambda_primary": 0.15  # [UNSPECIFIED IN MANUSCRIPT: λ calibrated so that HC Adaptive recall ≈ 0.6234 and AP ≈ 0.2468. 0.15 pre-registered; sensitivity grid: {0.05, 0.10, 0.15, 0.20, 0.30}]
+  "HOME_CREDIT_lambda_grid": [0.05, 0.1, 0.15, 0.2, 0.3]  # [UNSPECIFIED IN MANUSCRIPT]
+  "IEEE_CIS_mechanism": "A_threshold_rescale"  # [UNSPECIFIED IN MANUSCRIPT: IEEE-CIS AP IDENTICAL (0.6938=0.6938) and ROC-AUC IDENTICAL (0.9474=0.9474), proving the score is UNCHANGED. Mechanism A]
+  "IEEE_CIS_equation": "θ_1^{(i)} = θ_1^0 · (1 − κ · U(x_i))"  # I
+  "IEEE_CIS_kappa_primary": 0.2  # [UNSPECIFIED IN MANUSCRIPT: κ calibrated so that IEEE Adaptive flagged share ≈ 27.7% vs Fixed 19.1%. 0.20 pre-registered; sensitivity grid: {0.05, 0.10, 0.20, 0.30}]
+  "IEEE_CIS_kappa_grid": [0.05, 0.1, 0.2, 0.3]  # [UNSPECIFIED IN MANUSCRIPT]
+  "pooling_convention": "positive = {Review, Decline}"  # R (§6.3)
+  "pooling_consequence": "ŷ_i = 1[R_O ≥ θ_1]; θ_1 alone governs every reported recall; θ_2 governs only Fig. 8's Review/Decline split"  # I
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X0A  EVALUATION PARAMETERS
+# -------------------------------------------------------------------------------------------------------------------------------
+"evaluation_params":
+  "metrics_reported": ["Accuracy", "Precision", "Recall", "F1", "ROC_AUC", "PR_AUC", "AveragePrecision", "MCC"]  # R (seven in §6.1 + AP/PR-AUC split)
+  "primary_selection_metrics": ["PR_AUC", "F1", "MCC"]  # R (§6.3)
+  "imbalance_sensitive_emphasis": ["Recall", "PR_AUC", "MCC"]  # R (§6.1)
+  "accuracy_role": "de_emphasized"  # R (§6.1)
+  "baseline_decision_threshold_tau": 0.5  # [UNSPECIFIED IN MANUSCRIPT: sklearn predict() default. Pre-registered. Sensitivity arm: τ selected on the validation fold to maximise F1.]
+  "pr_auc_vs_ap_disambiguation": "REPORT_BOTH_SEPARATELY"  # [REVISED: Fig. 3 says "PR-AUC", Fig. 5 says "Average Precision (AP)" — DIFFERENT functionals. Cannot be compared.]
+  "pr_auc_primary_convention": "step_wise_AP"  # [UNSPECIFIED IN MANUSCRIPT: matching Fig. 5's explicit label "Average Precision"]
+  "metric_formulas":
+    "Accuracy": "(TP+TN)/(TP+TN+FP+FN)"  # [UNSPECIFIED IN MANUSCRIPT: paper names but never defines]
+    "Precision": "TP/(TP+FP)"
+    "Recall": "TP/(TP+FN)"
+    "F1": "2PR/(P+R) = 2TP/(2TP+FP+FN)"
+    "ROC_AUC": "Pr(ŝ_{i+} > ŝ_{j−}) + ½ Pr(ŝ_{i+} = ŝ_{j−})"
+    "AveragePrecision": "Σ_k (R_k − R_{k−1}) · P_k"
+    "PR_AUC": "trapezoidal area under PR curve"
+    "MCC": "(TP·TN − FP·FN)/√((TP+FP)(TP+FN)(TN+FP)(TN+FN))"
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X0B  CALIBRATION
+# -------------------------------------------------------------------------------------------------------------------------------
+"calibration_params":
+  "method_primary": "platt_scaling"  # [UNSPECIFIED IN MANUSCRIPT: NO calibration anywhere in the paper. Platt pre-registered as primary; sensitivity arm: isotonic regression (PAV).]
+  "fit_scope": "train_only"  # R-adjacent (leakage discipline)
+  "metrics": ["Brier", "ECE", "reliability_diagram"]  # [UNSPECIFIED IN MANUSCRIPT: added because R_O is a convex combination of uncalibrated scores and is not a probability, so θ_1, θ_2 lack risk-appetite meaning without a calibration map]
+  "n_bins_ece": 15  # [UNSPECIFIED IN MANUSCRIPT]
+  "brier_decomposition": ["reliability", "resolution", "uncertainty"]  # [UNSPECIFIED IN MANUSCRIPT]
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X0C  EXPLAINABILITY
+# -------------------------------------------------------------------------------------------------------------------------------
+"explainability_params":
+  "method": "TreeSHAP"  # I (XGBoost; reference [14])
+  "explained_model":
+    "HOME_CREDIT": "xgboost"  # R (Fig. 9 caption)
+  "coverage_gap_note": "IEEE-CIS fraud model and TFD orchestrator NEVER explained"  # I
+  "global_top_k": 20  # R (Fig. 9)
+  "aggregation_rule": "mean_over_test_set |φ_ij|"  # I
+  "background_dataset_size": 1000  # [UNSPECIFIED IN MANUSCRIPT]
+  "local_case_selection": ["TruePositive", "TrueNegative", "FalsePositive", "FalseNegative"]  # R (§6.4)
+  "local_cases_per_class": 1  # [UNSPECIFIED IN MANUSCRIPT]
+  "decision_level_decomposition":
+    "predictive_risk": "α R_C + β R_F"  # R (§6.4)
+    "behavioural": "γ R_B ≡ 0"  # I (R_B voided)
+    "data_trust": "δ U"  # R (§6.4)
+  "report_decision_decomposition_numerically": true  # [REVISED: paper describes but never publishes; reproduction MUST publish]
+  "fairness_analysis_required": true  # [UNSPECIFIED IN MANUSCRIPT: FIG. 9 shows CODE_GENDER_F/M and NAME_FAMILY_STATUS_Married in top-20 with NO fairness discussion. Four-fifths rule + adverse-action reason codes added.]
+  "fairness_metrics": ["four_fifths_ratio", "protected_proxy_correlation", "adverse_action_reason_codes"]  # [UNSPECIFIED IN MANUSCRIPT]
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X0D  INFERENCE PLAN
+# -------------------------------------------------------------------------------------------------------------------------------
+"inference_plan":
+  "bootstrap_iterations_B": 10000  # [UNSPECIFIED IN MANUSCRIPT: paper reports ZERO uncertainty. 10,000 pre-registered.]
+  "bootstrap_type": "stratified_paired_percentile"  # [UNSPECIFIED IN MANUSCRIPT]
+  "confidence_level": 0.95  # [UNSPECIFIED IN MANUSCRIPT]
+  "significance_level_alpha": 0.05  # [UNSPECIFIED IN MANUSCRIPT]
+  "de_long_test_for_correlated_auc": true  # [UNSPECIFIED IN MANUSCRIPT: required because XGBoost-vs-Adaptive-TFD AUC differences are 0.0023 and 0.0001]
+  "mcnemar_test": "exact_binomial_two_sided"  # [UNSPECIFIED IN MANUSCRIPT: report on the discordant cells of every baseline-vs-policy pair]
+  "paired_resampling": true  # [UNSPECIFIED IN MANUSCRIPT: same resample index across models so differences are computed identically]
+  "sensitivity_to_seed": true  # [UNSPECIFIED IN MANUSCRIPT: repeated-seed variance required to bound reported separations]
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X0E  SENSITIVITY MATRIX (unifies all pre-registered sweep arms)
+# -------------------------------------------------------------------------------------------------------------------------------
+"sensitivity_matrix":
+  "delta_fusion_weight": [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.5]  # [UNSPECIFIED IN MANUSCRIPT]
+  "mlp_undersampling_rho": [1, 2, 4, "class_weighted_no_undersampling"]  # [UNSPECIFIED IN MANUSCRIPT]
+  "imputation_strategy": ["median", "mean", "constant_-999", "knn_k5"]  # [UNSPECIFIED IN MANUSCRIPT]
+  "mlp_depth": [1, 2, 3]  # [UNSPECIFIED IN MANUSCRIPT]
+  "mlp_width": [32, 64, 128, 256]  # [UNSPECIFIED IN MANUSCRIPT]
+  "mlp_activation": ["relu", "gelu"]  # [UNSPECIFIED IN MANUSCRIPT]
+  "mlp_dropout": [0.0, 0.2, 0.5]  # [UNSPECIFIED IN MANUSCRIPT]
+  "seed_grid": [0, 1, 42, 2024, 7]  # [UNSPECIFIED IN MANUSCRIPT]
+  "completeness_normalisation": ["raw_denominator", "post_encoding_denominator"]  # [UNSPECIFIED IN MANUSCRIPT]
+  "adaptive_lambda_HC": [0.05, 0.1, 0.15, 0.2, 0.3]  # [UNSPECIFIED IN MANUSCRIPT]
+  "adaptive_kappa_IEEE": [0.05, 0.1, 0.2, 0.3]  # [UNSPECIFIED IN MANUSCRIPT]
+  "test_fraction": [0.15, 0.2, 0.25, 0.3]  # [UNSPECIFIED IN MANUSCRIPT: verify 0.20 minimises MCC discrepancy to Table 6]
+  "baseline_threshold_tau": "sweep_full_roc_precision_recall_curve"  # [UNSPECIFIED IN MANUSCRIPT: the critical test of whether TFD adds anything over operating-point selection on the baseline]
+  "DAYS_EMPLOYED_sentinel_arm": ["preserve_365243", "map_to_nan_plus_indicator"]  # [UNSPECIFIED IN MANUSCRIPT]
+  "missing_indicator_arm": [false, true]  # [UNSPECIFIED IN MANUSCRIPT]
+  "high_cardinality_arm": ["frequency_encode", "exclude"]  # [UNSPECIFIED IN MANUSCRIPT]
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X0F  VERIFICATION HARNESS (assertions to run immediately after each step)
+# -------------------------------------------------------------------------------------------------------------------------------
+"verification_harness":
+  "shape_assertions":
+    "hc_raw":
+      "target": [307511, 122]  # R (Table 4)
+      "tolerance_columns": 0
+    "ieee_tx_raw":
+      "target": [590540, 394]  # R (Table 4)
+      "tolerance_columns": 0
+    "ieee_id_raw":
+      "target": [144233, 41]  # I
+      "tolerance_columns": 0
+    "ieee_merged":
+      "target": [590540, 434]  # R (Table 4)
+      "tolerance_columns": 0
+  "class_weight_assertions":
+    "HC_ratio":
+      "target": 11.3872  # I (corrected)
+      "tolerance": 0.0001
+    "IEEE_ratio":
+      "target": 27.5796  # I (corrected)
+      "tolerance": 0.0001
+  "mcc_reconstruction_assertion":
+    "IEEE_fixed_mcc":
+      "recovered": 0.34857  # X (confirms test_fraction=0.20 AND Review+Decline pooling)
+      "reported": 0.3485
+      "tolerance": 0.001
+    "IEEE_adaptive_mcc":
+      "recovered": 0.28642  # X
+      "reported": 0.2863
+      "tolerance": 0.001
+  "rank_invariance_assertion":
+    # After implementing the adaptive policy, assert Fixed and Adaptive produce
+    # IDENTICAL rank functionals — a NECESSARY consequence of threshold-only adaptation.
+    # If they differ, the adaptive implementation is wrong.
+    "IEEE_cis_ROC_AUC_equal": true  # X (both = 0.9474 in Table 6)
+    "IEEE_cis_PR_AUC_equal": true  # X (both = 0.6938 in Table 6)
+    "sensitivity":
+      "tolerance": 0.0001  # [UNSPECIFIED IN MANUSCRIPT: inequality is itself a defect signal]
+  "feature_name_assertions":
+    "categorical__CODE_GENDER_F_present": true  # X (Fig. 9 confirms drop=None)
+    "categorical__CODE_GENDER_M_present": true  # X
+    "categorical__FLAG_OWN_CAR_N_present": true  # X
+    "numerical__EXT_SOURCE_3_present": true  # X
+    "exact_name_regex": "^(numerical|categorical)__"  # X (ColumnTransformer naming)
+  "leakage_assertions":
+    "imputer_statistics_fitted_on_train_only": true  # R (§6.1 leakage claim, overriding the contradictory sentence)
+    "encoder_vocabulary_fitted_on_train_only": true  # R-adjacent
+    "scaler_parameters_fitted_on_train_only": true  # R-adjacent
+  "partition_identity_assertion":
+    "hash_of_test_index_vector_identical_across_all_models": true  # R (§6.1 "identical deterministic partition")
+  "boundedness_assertions":
+    "C_i_in_0_1": true  # I (definitional)
+    "U_i_in_0_1": true  # I
+    "R_O_in_0_1_under_primary_weights": true  # [UNSPECIFIED IN MANUSCRIPT: verify — requires non-negativity of all weights and component range bounds. Neither condition is stated in the paper.]
+  "threshold_ordering_assertion":
+    "theta_1_lt_theta_2_globally_fixed": true  # R
+    "theta_1_lt_theta_2_per_record_adaptive": true  # [UNSPECIFIED IN MANUSCRIPT: must be enforced after clipping]
+  "determinism_assertions":
+    "smoke_test_bitexact_rerun": true  # [UNSPECIFIED IN MANUSCRIPT: bit-identical predicted probabilities on 5% subsample rerun]
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X10  VERIFICATION TARGETS (paper's reported values, with tolerances)
+# -------------------------------------------------------------------------------------------------------------------------------
+"verification_targets":
+  # --- IEEE-CIS Table 5 (baselines) ---
+  "ieee_lr_roc_auc":
+    "target": 0.8596  # R (Table 5)
+    "tolerance": 0.005
+  "ieee_rf_precision":
+    "target": 0.3009  # R (Table 5)
+    "tolerance": 0.02
+  "ieee_rf_recall":
+    "target": 0.7167  # R (Table 5)
+    "tolerance": 0.02
+  "ieee_xgb_pr_auc":
+    "target": 0.6962  # R (Table 5)
+    "tolerance": 0.005
+  "ieee_xgb_mcc":
+    "target": 0.4586  # R (Table 5)
+    "tolerance": 0.02
+  "ieee_lgbm_roc_auc":
+    "target": 0.9486  # R (Table 5)
+    "tolerance": 0.005
+  "ieee_mlp_pr_auc":
+    "target": 0.4847  # R (Table 5)
+    "tolerance": 0.005
+  # --- IEEE-CIS Table 6 (TFD) ---
+  "ieee_fixed_precision":
+    "target": 0.1683  # R (Table 6)
+    "tolerance": 0.02
+  "ieee_fixed_recall":
+    "target": 0.9015  # R (Table 6)
+    "tolerance": 0.02
+  "ieee_fixed_f1":
+    "target": 0.2837  # R (Table 6)
+    "tolerance": 0.02
+  "ieee_fixed_roc_auc":
+    "target": 0.9474  # R (Table 6)
+    "tolerance": 0.005
+  "ieee_fixed_pr_auc":
+    "target": 0.6938  # R (Table 6)
+    "tolerance": 0.005
+  "ieee_fixed_mcc":
+    "target": 0.3485  # R (Table 6)
+    "tolerance": 0.02
+  "ieee_adaptive_precision":
+    "target": 0.1216  # R (Table 6)
+    "tolerance": 0.02
+  "ieee_adaptive_recall":
+    "target": 0.9366  # R (Table 6)
+    "tolerance": 0.02
+  "ieee_adaptive_f1":
+    "target": 0.2153  # R (Table 6)
+    "tolerance": 0.02
+  "ieee_adaptive_mcc":
+    "target": 0.2863  # R (Table 6)
+    "tolerance": 0.02
+  # --- Home Credit (Figs. 5–6 legends; no results table published) ---
+  "hc_lr_roc_auc":
+    "target": 0.7487  # R (Fig. 6)
+    "tolerance": 0.005
+  "hc_rf_roc_auc":
+    "target": 0.7391  # R (Fig. 6)
+    "tolerance": 0.005
+  "hc_xgb_roc_auc":
+    "target": 0.7607  # R (Fig. 6)
+    "tolerance": 0.005
+  "hc_lgbm_roc_auc":
+    "target": 0.7606  # R (Fig. 6)
+    "tolerance": 0.005
+  "hc_mlp_roc_auc":
+    "target": 0.7371  # R (Fig. 6)
+    "tolerance": 0.005
+  "hc_fixed_roc_auc":
+    "target": 0.754  # R (Fig. 6)
+    "tolerance": 0.005
+  "hc_adaptive_roc_auc":
+    "target": 0.7584  # R (Fig. 6)
+    "tolerance": 0.005
+  "hc_lgbm_ap":
+    "target": 0.2522  # R (Fig. 5)
+    "tolerance": 0.005
+  "hc_fixed_ap":
+    "target": 0.2318  # R (Fig. 5)
+    "tolerance": 0.005
+  "hc_adaptive_ap":
+    "target": 0.2468  # R (Fig. 5)
+    "tolerance": 0.005
+  "hc_fixed_recall":
+    "target": 0.3837  # R (Fig. 7)
+    "tolerance": 0.02
+  "hc_adaptive_recall":
+    "target": 0.6234  # R (Fig. 7 + Abstract)
+    "tolerance": 0.02
+  # --- Figure 8 decision distribution (IEEE-CIS) ---
+  "ieee_fixed_decision_counts":
+    "target":
+      "Approve": 95000  # R (Fig. 8, approximate; chart reading)
+      "Review": 16500
+      "Decline": 6000
+    "tolerance": 0.05  # [UNSPECIFIED IN MANUSCRIPT: chart-reading precision]
+  "ieee_adaptive_decision_counts":
+    "target":
+      "Approve": 86500  # R (Fig. 8)
+      "Review": 23500
+      "Decline": 9000
+    "tolerance": 0.05
+  # --- Figure 9 SHAP ranking (set overlap, not exact rank order) ---
+  "shap_top_5_overlap":
+    "target_set": ["numerical__AMT_CREDIT", "numerical__AMT_GOODS_PRICE", "numerical__EXT_SOURCE_1", "numerical__EXT_SOURCE_2", "numerical__EXT_SOURCE_3"]  # R (Fig. 9)
+    "min_required_overlap": 4  # [UNSPECIFIED IN MANUSCRIPT: 4/5 permits one swap from feature_retention decisions]
+  "shap_top_20_overlap":
+    "target_set_size": 20  # R (Fig. 9)
+    "min_required_overlap": 12  # [UNSPECIFIED IN MANUSCRIPT: permits up to 8 deviations from cardinality handling]
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X11  DECISION LOG TEMPLATE (populated as the reproduction proceeds)
+# -------------------------------------------------------------------------------------------------------------------------------
+"decision_log_template":
+  "_schema": ["parameter_name", "paper_section", "provenance_tag", "primary_value_chosen", "selection_rule", "observed_sensitivity"]
+  "_pre_registered_entries": [{"parameter_name": "w_1, w_2, w_3, w_4", "paper_section": "§5, §6.3", "provenance_tag": "A/I", "primary_value_chosen": "(1.0, 0.0, 0.0, 0.0)", "selection_rule": "only reading consistent with §6.3", "observed_sensitivity": "sensitivity_matrix.completeness_normalisation"}, {"parameter_name": "delta (fusion trust)", "paper_section": "§5 Eq. (8)", "provenance_tag": "A", "primary_value_chosen": "0.10", "selection_rule": "mid-range anchor; §5.4 gives no value", "observed_sensitivity": "sensitivity_matrix.delta_fusion_weight"}, {"parameter_name": "theta_1, theta_2 (Fixed)", "paper_section": "§5 Eq. (9)", "provenance_tag": "X", "primary_value_chosen": "quantile inversion (0.81255, 0.94920) IEEE; (0.87610, 0.95) HC", "selection_rule": "recovered from Table 6 + Fig. 8", "observed_sensitivity": "test_fraction_grid"}, {"parameter_name": "adaptive theta_k(U)", "paper_section": "§6.3", "provenance_tag": "A", "primary_value_chosen": "Mechanism B (HC) / Mechanism A (IEEE)", "selection_rule": "evidence from Table 6 identical AP for IEEE but differing AP for HC", "observed_sensitivity": "adaptive_lambda_HC, adaptive_kappa_IEEE grids"}, {"parameter_name": "feature audit criterion", "paper_section": "§6.1", "provenance_tag": "A", "primary_value_chosen": "drop >95% missing; drop zero-variance; drop near-constant >99.9%", "selection_rule": "standard tabular preprocessing", "observed_sensitivity": "high_cardinality_arm"}, {"parameter_name": "MLP framework", "paper_section": "§6.2", "provenance_tag": "A", "primary_value_chosen": "PyTorch", "selection_rule": "framework named by NEITHER paper nor reference list", "observed_sensitivity": "none — framework choice does not enter model output, only code path"}]
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X12  DEVIATION REGISTER TEMPLATE
+# -------------------------------------------------------------------------------------------------------------------------------
+"deviation_register_template":
+  "_schema": ["paper_statement", "reproduction_action", "justification", "comparability_effect"]
+  "_entries": [{"paper_statement": "Preprocessing then split (implied in §6.1 first sentence)", "reproduction_action": "Fit-on-train then apply-to-test (§6.1 later sentence)", "justification": "second sentence states the leakage-control discipline", "comparability_effect": "correctly removes leakage the paper may or may not have committed"}, {"paper_statement": "No environment, no code, no seeds reported", "reproduction_action": "Pinned stack; master seed 42", "justification": "reproducibility requires disclosure of exactly these", "comparability_effect": "reported metrics characterise reconstruction, not replication"}, {"paper_statement": "Home Credit selection criterion unstated", "reproduction_action": "Selected XGBoost to match Fig. 9 SHAP model", "justification": "XGBoost has best ROC-AUC but LightGBM has best AP", "comparability_effect": "under the paper's own primary metric hierarchy, LightGBM would be selected"}, {"paper_statement": "Review+Decline pooled as positives in §6.3", "reproduction_action": "Reproduced faithfully; ALSO report Decline-only precision as addition", "justification": "pooling erases the framework's defining distinction", "comparability_effect": "faithful for Table 6; addition diagnoses unverifiability-driven escalation"}, {"paper_statement": "Adaptive mechanism never written", "reproduction_action": "Pre-registered mechanism B (HC) / A (IEEE)", "justification": "evidence-based from Table 6's differing/identical AP", "comparability_effect": "two mechanisms were evidently used by the authors under one narrative — structural inconsistency"}, {"paper_statement": "No fairness analysis despite gender/marital in top-20 SHAP", "reproduction_action": "Added four-fifths rule + adverse-action reason codes", "justification": "legal exposure for a claimed-transparent decision layer", "comparability_effect": "extends paper without changing its reported metrics"}, {"paper_statement": "No calibration analysis", "reproduction_action": "Added Platt + Brier + ECE + reliability diagram", "justification": "θ_1, θ_2 lack risk-appetite meaning without a calibration map", "comparability_effect": "calibrated arm may score differently from raw; both reported"}]
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X13  LLM COMPONENTS — DEFINITIVE NEGATIVE
+# -------------------------------------------------------------------------------------------------------------------------------
+"llm_components":
+  "present_in_study": false  # R (verified by exhaustive search)
+  "verification_evidence": ["zero occurrences of 'LLM', 'GPT', 'prompt', 'temperature', 'API', 'token'", "no model provider or version named", "no system or user prompt, no few-shot exemplars", "no tool/function schema, no message protocol, no A2A addressing", "no arbitration or voting rule among agents", "no guardrail or refusal policy", "'agents' are deterministic functions of Eqs. (5)–(7)", "'agentic commerce' appears only as motivation in §1 and §3.3"]  # R
+  "llm_name": null  # N
+  "llm_provider": null  # N
+  "llm_settings": null  # N
+  "prompt_templates_in_study": {}  # N
+  "extension_templates_note": "A prior draft included EXTENSION_ONLY prompt templates. Those are NOT part of the paper and are excluded from this revised schema to avoid implying an LLM component that does not exist."  # [REVISED]
+# -------------------------------------------------------------------------------------------------------------------------------
+# 0X14  COMPUTE AND REPRODUCIBILITY
+# -------------------------------------------------------------------------------------------------------------------------------
+"compute_and_reproducibility":
+  "hardware": null  # [UNSPECIFIED IN MANUSCRIPT: pinned by reproduction; recorded in Environmental Manifest]
+  "n_cpu_cores": null  # [UNSPECIFIED IN MANUSCRIPT]
+  "gpu_available": null  # [UNSPECIFIED IN MANUSCRIPT: relevant only for MLP]
+  "ram_gb_min": 32  # [UNSPECIFIED IN MANUSCRIPT: recommended for merged IEEE frame (~2 GB pre-expansion, up to ~6 GB one-hot)]
+  "library_versions": "PIN_AT_RUNTIME"  # [UNSPECIFIED IN MANUSCRIPT: zero versions reported]
+  "ml_framework_identity": "pytorch"  # [UNSPECIFIED IN MANUSCRIPT: TF/Keras vs PyTorch indeterminate]
+  "code_repository": null  # A (zero repositories, zero supplementary material, zero container, zero lockfile in paper)
+  "data_checksums": null  # A
+  "data_access_dates":
+    "home_credit": "2026-04-18"  # R (references [17]/[18])
+    "ieee_cis": "2026-04-24"
+  "data_urls_resolvable": false  # A (references print "Kaggle — <title>" with no URL)
+  "container_image": "tbd"  # [UNSPECIFIED IN MANUSCRIPT: Docker/Singularity image required for reproducibility]
